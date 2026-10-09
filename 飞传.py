@@ -227,6 +227,15 @@ def pin_snapshot():
 
 sessions = {}          # token -> 过期时间
 _sessions_gc = [0.0]   # 上次清理过期会话的时间戳（避免频繁遍历）
+# ---------- 临时上传码（2026-10-09 新增）----------
+# 需求：想请别人往共享文件夹传东西，但不想把连接码/密钥给出去，也不想让对方能下载或删文件。
+# 做法：生成一个限时的 `?up=<token>` 链接（二维码），持有它的人**只能上传**：
+#   · 有效期默认 30 分钟，可延长、可手动结束；
+#   · 只放行 /api/upload/* 与 /api/upload/probe/*，其它接口一律仍按「未认证」处理；
+#   · token 用 secrets 生成，比较用 compare_digest。
+UPLOAD_TICKET = {"token": "", "expire": 0, "created": 0, "uploads": 0, "used": 0}
+TICKET_DEFAULT_MIN = 30          # 生成时的默认有效期（分钟）
+TICKET_MAX_MIN = 24 * 60         # 最长可设到一天
 DEVICES = {}           # ip -> {ua, last, first}
 DEVICE_NAMES = {}      # ip -> 用户自定义设备名
 MSGS = []              # 消息历史 {id, ip, plat, text, sys, ts, to}
@@ -613,9 +622,15 @@ def save_history():
 
 
 def save_settings():
+    """落盘设置。
+
+    2026-10-09 修复：此前只写 autocleanDays + deviceNames，**把 allowedHosts 覆盖掉了** ——
+    于是「改一次设备名 / 调一次清理天数 / 加一次信任域名」之后，穿透域名白名单就静默变空，
+    下次不带 --host 启动时公网访问会突然 403。现在一并写回。"""
     with LOCK:
         _save_json(SETTINGS_FILE, {"autocleanDays": SETTINGS.get("autocleanDays", 0),
-                                   "deviceNames": DEVICE_NAMES})
+                                   "deviceNames": DEVICE_NAMES,
+                                   "allowedHosts": sorted(EXTRA_HOSTS)})
 
 
 def ua_plat(ua):
@@ -1194,6 +1209,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return True
         return False
 
+    def upload_ticket_ok(self):
+        """URL 里的临时上传码是否有效（2026-10-09 新增）。
+
+        注意：它**不等于**完整认证 —— 只说明"这个请求带着一张有效的临时上传码"，
+        实际能做什么由 upload_only_ok() 限定。"""
+        m = re.search(r"[?&]up=([A-Za-z0-9_\-]{8,80})", self.path)
+        if not m:
+            return False
+        with LOCK:
+            tok, exp = UPLOAD_TICKET["token"], UPLOAD_TICKET["expire"]
+        if not tok or exp <= time.time():
+            return False
+        return secrets.compare_digest(m.group(1), tok)
+
+    def upload_only_ok(self):
+        """临时上传码**只**放行上传相关接口（probe 是前端断点续传探测用的）。
+
+        这样"请别人传文件"就不必把连接码或万能密钥交出去：他扫的码过期即废，
+        而且就算他手改 URL 去请求 /api/list、/api/download、/api/file 也一样拿不到。"""
+        if not self.upload_ticket_ok():
+            return False
+        path = self.path.split("?")[0]
+        return path.startswith("/api/upload/")
+
     def host_ok(self):
         """CSRF 加固：Host 必须是本机地址/机器名/局域网 IP/白名单里的穿透域名。
         关键：局域网类 Host 只接受"局域网来源"（排除经穿透域名进来的流量），
@@ -1327,6 +1366,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.handle_session()
         if path == "/api/login":
             return self.send_json({"ok": False, "need": True})
+        # 断点续传探测：属于上传流程，临时上传码也放行
+        if path.startswith("/api/upload/probe/"):
+            if not (self.authed() or self.upload_only_ok()):
+                return self.send_json({"ok": False, "need": True}, 401)
+            return self.handle_probe(self.path_after("/api/upload/probe/"))
         # ---- PWA 静态资源：必须在鉴权之前放行（2026-10-09 修复）----
         # 否则开着连接码时，未登录用户打开首页虽能看到界面，却拿不到 manifest / 图标 /
         # Service Worker：PWA 装不上、离线缓存失效。这些资源本身不含任何敏感信息。
@@ -1393,8 +1437,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             with LOCK:
                 snap = dict(SETTINGS)
             return self.send_json({"settings": snap})
-        if path.startswith("/api/upload/probe/"):
-            return self.handle_probe(self.path_after("/api/upload/probe/"))
+        if path == "/api/ticket":
+            with LOCK:
+                on = bool(UPLOAD_TICKET["token"] and UPLOAD_TICKET["expire"] > time.time())
+                left = max(0, int(UPLOAD_TICKET["expire"] - time.time())) if on else 0
+                ups = UPLOAD_TICKET.get("uploads", 0)
+            return self.send_json({"on": on, "left": left, "uploads": ups})
         if path == "/api/frp":
             st = frp_state()
             return self.send_json({
@@ -1892,14 +1940,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # 只下发给「本机 / 局域网」来源；公网（含经穿透域名进来的流量，
         # 其源 IP 是 127.0.0.1）一律不下发，必须走连接码或电脑端生成的 ?key= 链接。
         lan_src = self.is_lan_source()
+        ticket_ok = self.upload_ticket_ok()
+        full = self.authed()
+        with LOCK:
+            tk_on = bool(UPLOAD_TICKET["token"] and UPLOAD_TICKET["expire"] > time.time())
+            tk_left = max(0, int(UPLOAD_TICKET["expire"] - time.time())) if tk_on else 0
+            tk_uploads = UPLOAD_TICKET.get("uploads", 0) if tk_on else 0
         key = ACCESS_KEY if lan_src else ""
         base = next((u for u in urls if "127.0.0.1" not in u),
                     urls[0] if urls else f"http://127.0.0.1:{PORT}")
         share = f"{base}/?key={ACCESS_KEY}" if lan_src else ""
         pi = pin_snapshot()
         return self.send_json({
-            "auth": self.authed(),
+            # 拿着有效临时上传码的人也让他进界面（否则他会卡在连接码登录框上），
+            # 但服务端只放行上传接口 —— 前端据 uploadOnly 显示提示并藏掉其它操作
+            "auth": full or ticket_ok,
             "lanFree": lan_src,
+            "uploadOnly": bool(ticket_ok and not full),
             "name": PC_NAME,
             "freeGB": round(free / 1024 ** 3, 1),
             "pinOn": pi["on"],
@@ -1914,6 +1971,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "publicWarn": bool(hosts) and not pi["on"],
             "key": key,
             "shareUrl": share,
+            "ticketOn": tk_on,
+            "ticketLeft": tk_left,
+            "ticketUploads": tk_uploads,
         })
 
     def handle_list(self):
@@ -2149,9 +2209,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         if self.reject_bad_host():
             return
-        # 未认证时必须先排空请求体，否则 keep-alive 连接的残留字节会污染下一个请求
-        if self.require_auth(drain=True):
-            return
+        # 临时上传码（限时、只允许上传）：必须在 require_auth 之前判断 ——
+        # require_auth 一旦不通过就直接回 401，轮不到下面放行
+        if not self.upload_only_ok():
+            # 未认证时必须先排空请求体，否则 keep-alive 连接的残留字节会污染下一个请求
+            if self.require_auth(drain=True):
+                return
         if not self.path.startswith("/api/upload/"):
             return self.not_found()
         parts = safe_rel_path(self.path_after("/api/upload/"))
@@ -2245,6 +2308,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if on_disk != total_size:
             return self.send_json({"ok": False, "err": f"落盘尺寸不符（期望 {total_size}，实际 {on_disk}）"}, 500)
         print(f"  ✅ 收到文件：{final_name}（{body_len / 1024:.0f} KB，来自 {self.client_address[0]}）")
+        if self.upload_ticket_ok():
+            # 统计"通过临时上传码"收到的文件数（GUI 显示，结束时汇总进日志）
+            with LOCK:
+                UPLOAD_TICKET["uploads"] = UPLOAD_TICKET.get("uploads", 0) + 1
+                UPLOAD_TICKET["used"] = int(time.time())
         push_msg(self, f"发送了文件「{final_name}」", sys=True)
         log_event(f"⬆ 收到 {final_name} ← {self.client_address[0]}", alert=(self.client_address[0] != "127.0.0.1"))
         return self.send_json({"ok": True, "name": final_name, "size": total_size})
@@ -2344,6 +2412,34 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/frp/stop":
             ok, msg = frp_stop()
             return self.send_json({"ok": ok, "msg": msg})
+        if path == "/api/ticket":
+            # 生成/续期临时上传码（只有已认证的人能调 —— 本函数在 require_auth 之后）
+            data = self.parse_json_body(body) or {}
+            try:
+                mins = int(data.get("minutes") or TICKET_DEFAULT_MIN)
+            except (TypeError, ValueError):
+                mins = TICKET_DEFAULT_MIN
+            mins = max(1, min(TICKET_MAX_MIN, mins))
+            tok = secrets.token_urlsafe(9)
+            with LOCK:
+                UPLOAD_TICKET.update({"token": tok, "created": time.time(),
+                                      "expire": time.time() + mins * 60,
+                                      "uploads": 0, "used": 0})
+            base = next((u for u in [f"http://{ip}:{PORT}" for ip in lan_ips()]
+                         if "127.0.0.1" not in u), f"http://127.0.0.1:{PORT}")
+            log_event(f"📤 生成临时上传码（{mins} 分钟内有效 · 仅允许上传）")
+            return self.send_json({"ok": True, "token": tok, "minutes": mins,
+                                   "left": mins * 60, "url": f"{base}/?up={tok}"})
+
+        if path == "/api/ticket/stop":
+            with LOCK:
+                had = bool(UPLOAD_TICKET["token"])
+                n_up = UPLOAD_TICKET.get("uploads", 0)
+                UPLOAD_TICKET.update({"token": "", "expire": 0})
+            if had:
+                log_event(f"📤 临时上传码已结束（期间收到 {n_up} 个文件）")
+            return self.send_json({"ok": True, "uploads": n_up})
+
         if path == "/api/devices/name":
             data = self.parse_json_body(body)
             if data is None:
@@ -3162,6 +3258,14 @@ body.light #lock .t { color: #33698f; }
 body.light #lock input { background: rgba(255,255,255,.9); color: #24384c; }
 body.light .mini-sel { background: rgba(47,127,209,.14); color: #2a6cb0; }
 body.light .mini-sel option { color: #24384c; }
+#uponly {
+  margin: 0 0 14px; padding: 12px 16px; border-radius: 14px;
+  background: linear-gradient(135deg, rgba(47,127,209,.30), rgba(77,163,255,.16));
+  border: 1px solid rgba(127,208,255,.45); color: #d6ecff; font-size: 13px; line-height: 1.6;
+}
+/* 临时上传码进入时：只留「上传文件」那张卡（服务端同样只放行上传接口） */
+body.upload-only .qr-card,
+body.upload-only .grid > .card:not(:first-child) { display: none; }
 #pubwarn {
   position: fixed; top: 0; left: 0; right: 0; z-index: 70;
   background: #b3261e; color: #fff; font-size: 12.5px; font-weight: 700;
@@ -3430,6 +3534,7 @@ h1 { background-size: 220% 100%; animation-duration: 4s; }
   </footer>
 </div>
 <div id="pubwarn" class="hidden">⚠ 正通过公网穿透访问且未开启连接码 —— 知道网址的任何人都能访问你的文件！建议在电脑端加 <b>--pin random</b> 参数</div>
+<div id="uponly" class="hidden">📤 你是通过<b>临时上传码</b>进来的：现在<b>只能上传文件</b>（不能下载、删除或看消息），上传码过期即失效。</div>
 <div id="toasts"></div>
 <script>
 'use strict';
@@ -3846,6 +3951,11 @@ function initIdentity() {
     else mode = ' · 免密模式';
     $('pcname').textContent = '💻 ' + s.name + mode;
     $('disk').textContent = '💾 电脑剩余空间 ' + s.freeGB + ' GB';
+    // 通过「临时上传码」进来的访客：顶部提示 + 只留下上传卡片（服务端也只放行上传接口）
+    if (s.uploadOnly) {
+      $('uponly').classList.remove('hidden');
+      document.body.classList.add('upload-only');
+    }
     // 用服务端真实的连接码长度来驱动"输够几位就自动校验"
     if (s.pinLen > 0) {
       PIN_LEN = s.pinLen;
@@ -5025,7 +5135,7 @@ def run_gui(httpd):
     # ---------- 连接卡：手机扫码 + 地址 + 连接码（顶部常驻，切标签页也不消失） ----------
     # 2026-10-09 二次调整：之前右侧的说明文字与「提醒」勾选框压到了二维码上。
     # 现在严格分左右两栏 —— 左栏所有文字/控件限制在 x ≤ 396，右栏 x 400~576 只放二维码。
-    qr_cv = make_card(224, pady=(8, 0), parent=root, before=tabbar)
+    qr_cv = make_card(248, pady=(8, 0), parent=root, before=tabbar)
     card_title(qr_cv, "📱 手机扫码直连", y=28)
     qr_cv.create_text(168, 28, text="同一 WiFi 内免密钥", font=(FONT, 9), fill=DIM, anchor="w")
     url_txt = qr_cv.create_text(24, 58, text=primary, font=("Consolas", 14, "bold"), fill=ACCENT, anchor="w")
@@ -5034,6 +5144,8 @@ def run_gui(httpd):
     qr_cv.create_text(24, 124, text="（带 key 的地址用于分享给公网 / 外地的人）", font=(FONT, 8), fill=DIM, anchor="w")
     pin_line = qr_cv.create_text(24, 154, text="", font=(FONT, 10, "bold"), fill="#ffd93d",
                                  anchor="w", width=370)
+    # 临时上传码状态（限时让别人往共享文件夹传文件；只上传，不影响你自己的权限）
+    ticket_ui = {"on": False, "deadline": 0, "uploads": 0, "url": ""}
     qr_box = tk.Canvas(qr_cv, width=176, height=176, bg="white", highlightthickness=0)
     qr_cv.create_window(CW - 106, 112, window=qr_box)
 
@@ -5347,7 +5459,8 @@ def run_gui(httpd):
         p = cur_primary()
         qr_cv.itemconfig(url_txt, text=p)
         qr_cv.itemconfig(key_txt, text=cur_keyed())
-        draw_qr(p)
+        # 临时上传码生效时二维码显示的是那张临时码，别在这里被覆盖回去
+        draw_qr(ticket_ui["url"] if ticket_ui["on"] else p)
 
     def toggle_pin():
         global ACCESS_KEY
@@ -5431,6 +5544,73 @@ def run_gui(httpd):
     draw_btn(head, W - 86, 17, 72, 34, "❌ 退出", "#8a2a3a", root.destroy)
     draw_btn(qr_cv, 140, 176, 100, 30, "🔄 换随机码", "#4a3a7a", roll_random_pin)
 
+    # ---------- 临时上传码按钮（2026-10-09 新增）----------
+    # 用途：请别人往共享文件夹传文件，但不想把连接码/密钥给出去。生成的码限时有效、
+    # 只能上传；右侧二维码会切换成这张临时码（扫码即进，页面只留上传卡片）。
+    ticket_btn = tk.Canvas(qr_cv, width=240, height=30, bg=CARD, highlightthickness=0)
+    qr_cv.create_window(24, 212, window=ticket_btn, anchor="nw")
+    _tb_bg = round_rect(ticket_btn, 2, 2, 238, 28, r=14, fill="#2a7a4a")
+    _tb_txt = ticket_btn.create_text(120, 15, text="", font=(FONT, 9, "bold"), fill="#fff")
+
+    def _ticket_paint():
+        """按当前状态刷新按钮文案与二维码内容"""
+        if ticket_ui["on"]:
+            left = max(0, int(ticket_ui["deadline"] - time.time()))
+            mm, ss = divmod(left, 60)
+            ticket_btn.itemconfig(_tb_bg, fill="#8a2a3a")
+            ticket_btn.itemconfig(_tb_txt, text="⏹ 结束（剩 %d:%02d · 已收 %d 个）"
+                                  % (mm, ss, ticket_ui["uploads"]))
+            draw_qr(ticket_ui["url"])
+        else:
+            ticket_btn.itemconfig(_tb_bg, fill="#2a7a4a")
+            ticket_btn.itemconfig(_tb_txt, text="📤 让对方传文件（%d 分钟）" % TICKET_DEFAULT_MIN)
+            draw_qr(cur_primary())
+
+    def ticket_tick():
+        """倒计时到点自动结束；顺带刷新"已收几个"（gui_tick 每 700ms 调一次）"""
+        if not ticket_ui["on"]:
+            return
+        if time.time() >= ticket_ui["deadline"]:
+            ticket_ui["on"] = False
+            _ticket_paint()
+            toast_var.set("📤 临时上传码已到期（%d 个文件已收到）" % ticket_ui["uploads"])
+            root.after(3000, lambda: toast_var.set(""))
+            return
+        j = gui_get_json("/api/ticket")
+        if j:
+            ticket_ui["uploads"] = j.get("uploads", ticket_ui["uploads"])
+            if not j.get("on"):
+                ticket_ui["on"] = False
+                _ticket_paint()
+                return
+        _ticket_paint()
+
+    def toggle_ticket(e=None):
+        if ticket_ui["on"]:
+            try:
+                gui_post_json("/api/ticket/stop", {})
+            except OSError:
+                pass
+            n = ticket_ui["uploads"]
+            ticket_ui.update({"on": False, "deadline": 0, "uploads": 0, "url": ""})
+            _ticket_paint()
+            toast_var.set("📤 已结束临时上传码（期间收到 %d 个文件）" % n)
+            root.after(3000, lambda: toast_var.set(""))
+            return
+        try:
+            resp = gui_post_json("/api/ticket", {"minutes": TICKET_DEFAULT_MIN})
+            data = json.loads(resp.read().decode("utf-8"))
+        except (OSError, ValueError) as err:
+            toast_var.set("生成临时码失败：" + str(err)[:40])
+            return
+        ticket_ui.update({"on": True,
+                          "deadline": time.time() + data.get("left", TICKET_DEFAULT_MIN * 60),
+                          "uploads": 0, "url": data.get("url", "")})
+        _ticket_paint()
+        toast_var.set("📤 已生成：让对方扫右侧二维码，他只能上传文件")
+        root.after(4000, lambda: toast_var.set(""))
+    ticket_btn.bind("<Button-1>", toggle_ticket)
+
     # 连接码点一下即复制（发给别人时常用）
     def copy_pin(e=None):
         snap2 = pin_snapshot()
@@ -5447,6 +5627,7 @@ def run_gui(httpd):
     qr_cv.tag_bind(pin_line, "<Leave>", lambda e: qr_cv.config(cursor=""))
 
     show_tab("msg")     # 默认停在「消息」页，并让标签高亮
+    _ticket_paint()     # 初始化临时上传码按钮文案（二维码此时显示局域网地址）
     root.after(300, chat_in.focus_set)   # 打开就能直接打字
 
     # ---------- 消息轮询（后台线程 + 队列；有连接码时自动登录携带 Cookie） ----------
@@ -5618,6 +5799,10 @@ def run_gui(httpd):
         dev_cv.itemconfig(dev_txt, text=("  ".join(lines) if lines else "暂无 · 手机扫码即可出现"))
         try:
             frp_status_refresh()
+        except Exception:
+            pass
+        try:
+            ticket_tick()      # 临时上传码倒计时 / 自动结束
         except Exception:
             pass
         root.after(700, gui_tick)
