@@ -1,0 +1,31 @@
+# ================= 用户数据与运行时产物：绝不入库 =================
+# feichuan_data/ 含真实聊天记录（history.json）与管理密码哈希（admin.json）
+# 共享文件夹/ 是用户实际传输的文件，回收站/ 是自动清理的落地目录
+feichuan_data/
+共享文件夹/
+回收站/
+日志/
+截图/
+备份/
+
+# ================= 凭据与第三方二进制 =================
+# frpc.toml 里有 frps 服务器地址与 user 凭据；frpc.exe 是 16MB 二进制
+frp/frpc.toml
+frp/frpc.log
+frp/frpc.exe
+
+# ================= 测试与运行时临时文件 =================
+__pycache__/
+*.py[cod]
+*.tmp
+*.regbak
+*.admbak
+*.ratebak
+_reg.log
+_adm_test.log
+_rate.log
+*.bak-*
+
+# ================= 编辑器 =================
+.vscode/
+.idea/
