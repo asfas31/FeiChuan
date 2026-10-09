@@ -234,8 +234,21 @@ _sessions_gc = [0.0]   # 上次清理过期会话的时间戳（避免频繁遍�
 #   · 只放行 /api/upload/* 与 /api/upload/probe/*，其它接口一律仍按「未认证」处理；
 #   · token 用 secrets 生成，比较用 compare_digest。
 UPLOAD_TICKET = {"token": "", "expire": 0, "created": 0, "uploads": 0, "used": 0}
-TICKET_DEFAULT_MIN = 30          # 生成时的默认有效期（分钟）
-TICKET_MAX_MIN = 24 * 60         # 最长可设到一天
+
+
+def _ticket_default_min():
+    """临时上传码的默认时长（分钟）。`--ticket-min 10` 可改，允许 1~1440。"""
+    try:
+        v = int(arg_value("--ticket-min", "30"))
+    except ValueError:
+        v = 30
+    return max(1, min(24 * 60, v))
+
+
+TICKET_DEFAULT_MIN = _ticket_default_min()   # 生成时的默认有效期（分钟）
+TICKET_MAX_MIN = 24 * 60                     # 最长可设到一天
+TICKET_CHOICES = [(10, "10 分钟"), (30, "30 分钟"), (60, "1 小时"),
+                  (120, "2 小时"), (360, "6 小时"), (720, "12 小时"), (1440, "24 小时")]
 DEVICES = {}           # ip -> {ua, last, first}
 DEVICE_NAMES = {}      # ip -> 用户自定义设备名
 MSGS = []              # 消息历史 {id, ip, plat, text, sys, ts, to}
@@ -5547,23 +5560,70 @@ def run_gui(httpd):
     # ---------- 临时上传码按钮（2026-10-09 新增）----------
     # 用途：请别人往共享文件夹传文件，但不想把连接码/密钥给出去。生成的码限时有效、
     # 只能上传；右侧二维码会切换成这张临时码（扫码即进，页面只留上传卡片）。
-    ticket_btn = tk.Canvas(qr_cv, width=240, height=30, bg=CARD, highlightthickness=0)
+    ticket_btn = tk.Canvas(qr_cv, width=196, height=30, bg=CARD, highlightthickness=0)
     qr_cv.create_window(24, 212, window=ticket_btn, anchor="nw")
-    _tb_bg = round_rect(ticket_btn, 2, 2, 238, 28, r=14, fill="#2a7a4a")
-    _tb_txt = ticket_btn.create_text(120, 15, text="", font=(FONT, 9, "bold"), fill="#fff")
+    _tb_bg = round_rect(ticket_btn, 2, 2, 194, 28, r=14, fill="#2a7a4a")
+    _tb_txt = ticket_btn.create_text(97, 15, text="", font=(FONT, 9, "bold"), fill="#fff")
+
+    # 时长选择（10 分钟 ~ 24 小时，另有"自定义…"可填任意分钟数）
+    ticket_min = {"v": TICKET_DEFAULT_MIN}
+    dur_btn = tk.Canvas(qr_cv, width=160, height=30, bg=CARD, highlightthickness=0)
+    qr_cv.create_window(228, 212, window=dur_btn, anchor="nw")
+    _db_bg = round_rect(dur_btn, 2, 2, 158, 28, r=14, fill="#22456b")
+    _db_txt = dur_btn.create_text(80, 15, text="", font=(FONT, 9), fill="#cfe7fb")
+
+    def _dur_label(m=None):
+        m = ticket_min["v"] if m is None else m
+        if m < 60:
+            return "%d 分钟" % m
+        if m % 60 == 0:
+            return "%d 小时" % (m // 60)
+        return "%d 小时 %d 分" % (m // 60, m % 60)
+
+    def _dur_paint():
+        dur_btn.itemconfig(_db_txt, text="⏱ %s ▾" % _dur_label())
+
+    def _set_dur(m):
+        ticket_min["v"] = max(1, min(TICKET_MAX_MIN, int(m)))
+        _dur_paint()
+
+    def _custom_dur():
+        from tkinter import simpledialog
+        v = simpledialog.askinteger("自定义时长", "让对方上传的时长（分钟，1 ~ %d）：" % TICKET_MAX_MIN,
+                                    parent=root, minvalue=1, maxvalue=TICKET_MAX_MIN,
+                                    initialvalue=ticket_min["v"])
+        if v:
+            _set_dur(v)
+            _ticket_paint()
+
+    def _pick_dur(e=None):
+        if ticket_ui["on"]:
+            toast_var.set("先结束当前上传码，再改时长")
+            root.after(2500, lambda: toast_var.set(""))
+            return
+        menu = tk.Menu(root, tearoff=0)
+        for mins, label in TICKET_CHOICES:
+            menu.add_command(label=label, command=lambda m=mins: (_set_dur(m), _ticket_paint()))
+        menu.add_separator()
+        menu.add_command(label="自定义…", command=_custom_dur)
+        menu.post(dur_btn.winfo_rootx() + 8, dur_btn.winfo_rooty() + 30)
+    dur_btn.bind("<Button-1>", _pick_dur)
 
     def _ticket_paint():
-        """按当前状态刷新按钮文案与二维码内容"""
+        """按当前状态刷新按钮文案、时长选择与二维码内容"""
         if ticket_ui["on"]:
             left = max(0, int(ticket_ui["deadline"] - time.time()))
             mm, ss = divmod(left, 60)
             ticket_btn.itemconfig(_tb_bg, fill="#8a2a3a")
-            ticket_btn.itemconfig(_tb_txt, text="⏹ 结束（剩 %d:%02d · 已收 %d 个）"
+            ticket_btn.itemconfig(_tb_txt, text="⏹ 结束（剩 %d:%02d · 收 %d）"
                                   % (mm, ss, ticket_ui["uploads"]))
+            dur_btn.itemconfig(_db_bg, fill="#1b3a56")
             draw_qr(ticket_ui["url"])
         else:
             ticket_btn.itemconfig(_tb_bg, fill="#2a7a4a")
-            ticket_btn.itemconfig(_tb_txt, text="📤 让对方传文件（%d 分钟）" % TICKET_DEFAULT_MIN)
+            ticket_btn.itemconfig(_tb_txt, text="📤 让对方传文件")
+            dur_btn.itemconfig(_db_bg, fill="#22456b")
+            _dur_paint()
             draw_qr(cur_primary())
 
     def ticket_tick():
@@ -5597,17 +5657,18 @@ def run_gui(httpd):
             toast_var.set("📤 已结束临时上传码（期间收到 %d 个文件）" % n)
             root.after(3000, lambda: toast_var.set(""))
             return
+        mins = ticket_min["v"]
         try:
-            resp = gui_post_json("/api/ticket", {"minutes": TICKET_DEFAULT_MIN})
+            resp = gui_post_json("/api/ticket", {"minutes": mins})
             data = json.loads(resp.read().decode("utf-8"))
         except (OSError, ValueError) as err:
             toast_var.set("生成临时码失败：" + str(err)[:40])
             return
         ticket_ui.update({"on": True,
-                          "deadline": time.time() + data.get("left", TICKET_DEFAULT_MIN * 60),
+                          "deadline": time.time() + data.get("left", mins * 60),
                           "uploads": 0, "url": data.get("url", "")})
         _ticket_paint()
-        toast_var.set("📤 已生成：让对方扫右侧二维码，他只能上传文件")
+        toast_var.set("📤 已生成（%s）：让对方扫右侧二维码，他只能上传文件" % _dur_label(mins))
         root.after(4000, lambda: toast_var.set(""))
     ticket_btn.bind("<Button-1>", toggle_ticket)
 
