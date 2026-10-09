@@ -2671,6 +2671,31 @@ def frp_write_conf(server, port, token, remote_port, user="", proxy_name=""):
     return FRP_CONF
 
 
+def frp_read_conf():
+    """读取 frp/frpc.toml 里已有的配置，供 GUI 回填输入框。
+
+    2026-09-09 新增（用户反馈"frp 那栏是空的，我不知道怎么填"）：配置其实早就写在
+    这台机器的 frpc.toml 里了，但 GUI 表单每次启动都是空白 —— 现在把它读出来回填，
+    并在界面上标出每一项该怎么填。轻量解析，不引第三方 TOML 库；字段缺失就留空。"""
+    cfg = {"server": "", "port": "", "user": "", "token": "", "remotePort": "", "proxyName": ""}
+    try:
+        txt = open(FRP_CONF, encoding="utf-8").read()
+    except OSError:
+        return cfg
+
+    def grab(key):
+        m2 = re.search(r'(?m)^\s*%s\s*=\s*"?([^"\r\n]*?)"?\s*$' % re.escape(key), txt)
+        return m2.group(1).strip() if m2 else ""
+
+    cfg["server"] = grab("serverAddr")
+    cfg["port"] = grab("serverPort")
+    cfg["user"] = grab("user")
+    cfg["token"] = grab("token")          # 在 [auth] 段里
+    cfg["remotePort"] = grab("remotePort")
+    cfg["proxyName"] = grab("name")       # [[proxies]] 段里的隧道名
+    return cfg
+
+
 def frp_start(server, port, token, remote_port, user="", proxy_name=""):
     """启动 frpc 子进程（无窗口），返回 (ok, 消息)"""
     if not frp_installed():
@@ -4902,15 +4927,15 @@ def run_gui(httpd):
     root = tk.Tk()
     root.title("飞传 · 局域网文件互传")
     root.configure(bg=BG1)
-    W = 600
-    # 自适应屏幕：窗口不超出可用高度，内容放不下时内部滚动
+    W = 620
+    # 自适应屏幕：窗口不超出可用高度
     root.update_idletasks()
     scr_w, scr_h = root.winfo_screenwidth(), root.winfo_screenheight()
-    win_h = min(880, scr_h - 90)
+    win_h = min(900, scr_h - 80)
     win_w = min(W, scr_w - 40)
     pos_x = max(10, scr_w - win_w - 24)
-    root.geometry(f"{win_w}x{win_h}+{pos_x}+36")
-    root.minsize(520, 420)
+    root.geometry(f"{win_w}x{win_h}+{pos_x}+30")
+    root.minsize(560, 460)
     root.attributes("-topmost", True)   # 置顶，避免被其他窗口挡住
 
     CW = W - 24   # 内容区宽度
@@ -4923,70 +4948,91 @@ def run_gui(httpd):
                x2 - r, y2, x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
         return cv.create_polygon(pts, smooth=True, **kw)
 
-    # ---------- 卡片工厂（5 张卡片共用同一套外观） ----------
+    # ---------- 卡片工厂（所有卡片共用同一套外观） ----------
     FONT = "Microsoft YaHei"
     CARD_FILL, CARD_LINE, ENTRY_BG = "#16375a", "#2a5a8a", "#0a1a2c"
     ENTRY_KW = dict(bg=ENTRY_BG, fg=FG, bd=0, insertbackground=FG)
 
-    def make_card(height, pady=(12, 0)):
-        """统一的圆角卡片容器（描边 2px 内缩，与原来各卡片逐字一致）"""
-        cv = tk.Canvas(inner, width=CW, height=height, bg=CARD, highlightthickness=0)
-        cv.pack(fill="x", padx=0, pady=pady)
-        round_rect(cv, 2, 2, CW - 2, height - 2, r=18, fill=CARD_FILL, outline=CARD_LINE)
+    def make_card(height, pady=(10, 0), parent=None, width=None, before=None):
+        """统一的圆角卡片容器（圆角 + 描边；parent 指定所属标签页，before 指定 pack 次序）"""
+        w = width or CW
+        cv = tk.Canvas(parent if parent is not None else root, width=w, height=height,
+                       bg=CARD, highlightthickness=0)
+        if before is not None:
+            cv.pack(fill="x", padx=0, pady=pady, before=before)
+        else:
+            cv.pack(fill="x", padx=0, pady=pady)
+        round_rect(cv, 2, 2, w - 2, height - 2, r=18, fill=CARD_FILL, outline=CARD_LINE)
         return cv
 
-    def card_title(cv, text, y=26):
-        """卡片标题（左上角，13pt 加粗）"""
-        return cv.create_text(24, y, text=text, font=(FONT, 13, "bold"), fill=FG, anchor="w")
+    def card_title(cv, text, y=28):
+        """卡片标题（左上角，12pt 加粗）"""
+        return cv.create_text(24, y, text=text, font=(FONT, 12, "bold"), fill=FG, anchor="w")
 
-    # ---------- 底部控制条（先占位，固定窗口底部不随内容滚动） ----------
-    bottom = tk.Canvas(root, width=W, height=70, bg=BG1, highlightthickness=0)
-    bottom.pack(fill="x", side="bottom")
+    # ---------- 标签页：把「消息 / 设备 / 穿透 / 动态」分区 ----------
+    # 2026-10-09 重排：原来是一条长滚动页（二维码+消息+设备+穿透+日志堆在一起，
+    # 要滚很久才能找到东西），现在按功能区切成 4 个标签页，一屏只看一件事。
+    tabbar = tk.Canvas(root, width=W, height=46, bg=BG1, highlightthickness=0)
+    tabbar.pack(fill="x", pady=(8, 0))
+    page_wrap = tk.Frame(root, bg=BG1)
+    page_wrap.pack(fill="both", expand=True, padx=12)
+    TABS = [("msg", "💬  消息"), ("dev", "🔗  设备"), ("frp", "🌐  穿透"), ("log", "📜  动态")]
+    pages = {k: tk.Frame(page_wrap, bg=BG1) for k, _ in TABS}
+    tab_items = {}
+    for _i, (_k, _label) in enumerate(TABS):
+        _x = 24 + _i * 102
+        _r = round_rect(tabbar, _x, 8, _x + 94, 40, r=12, fill=CARD, outline="", width=0)
+        _t = tabbar.create_text(_x + 47, 24, text=_label, font=(FONT, 10, "bold"), fill=DIM)
+        tab_items[_k] = (_r, _t)
 
-    # ---------- 可滚动主体（内容超出窗口高度时可上下滚动） ----------
-    body_wrap = tk.Frame(root, bg=BG1)
-    body_wrap.pack(fill="both", expand=True)
-    body = tk.Canvas(body_wrap, bg=BG1, highlightthickness=0)
-    scroll = tk.Scrollbar(body_wrap, orient="vertical", command=body.yview)
-    body.configure(yscrollcommand=scroll.set)
-    scroll.pack(side="right", fill="y")
-    body.pack(side="left", fill="both", expand=True)
-    inner = tk.Frame(body, bg=BG1)
-    body.create_window((0, 0), window=inner, anchor="nw", width=W - 24)
-    def _sync_scroll(event=None):
-        body.configure(scrollregion=body.bbox("all"))
-    inner.bind("<Configure>", _sync_scroll)
-    def _wheel(event):
-        body.yview_scroll(-1 if event.delta > 0 else 1, "units")
-    body.bind_all("<MouseWheel>", _wheel)
+    def show_tab(key):
+        """切换标签页：选中项高亮 + 主题色描边光晕"""
+        for k, f in pages.items():
+            f.pack_forget()
+        pages[key].pack(fill="both", expand=True)
+        for k, (r, t) in tab_items.items():
+            on = (k == key)
+            tabbar.itemconfig(r, fill=("#1d4a74" if on else CARD),
+                              outline=(ACCENT if on else ""), width=(2 if on else 0))
+            tabbar.itemconfig(t, fill=(FG if on else DIM))
 
-    # ---------- 头部画布：渐变 + 标题 ----------
-    head = tk.Canvas(inner, width=W - 24, height=118, bg=BG2, highlightthickness=0)
-    head.pack(fill="x")
-    for i in range(118):
-        head.create_line(0, i, W, i, fill=lerp(HEAD_TOP, HEAD_BOT, i / 118))
-    head.create_text(44, 46, text="⚡", font=("Segoe UI Emoji", 26), fill="#ffd93d")
-    title_txt = head.create_text(150, 42, text="飞 传", font=("Microsoft YaHei", 26, "bold"), fill="#7fd0ff")
-    head.create_text(150, 76, text="局域网 · 免安装 · 设备互通", font=("Microsoft YaHei", 10), fill=DIM)
-    status_txt = head.create_text(W - 130, 60, text="🟢 服务运行中 · 端口 %d" % PORT,
-                                  font=("Microsoft YaHei", 11, "bold"), fill="#7ed957")
-    head.create_text(W - 130, 88, text=PC_NAME, font=("Microsoft YaHei", 10), fill=DIM)
+    for _k, _ in TABS:
+        _r, _t = tab_items[_k]
+        for _item in (_r, _t):
+            tabbar.tag_bind(_item, "<Button-1>", lambda e, k=_k: show_tab(k))
+        tabbar.tag_bind(_r, "<Enter>", lambda e: tabbar.config(cursor="hand2"))
+        tabbar.tag_bind(_r, "<Leave>", lambda e: tabbar.config(cursor=""))
+
+    # ---------- 头部：紧凑一条（渐变 + 标题 + 状态；按钮在下方 draw_btn 处补画） ----------
+    head = tk.Canvas(root, width=W, height=68, bg=BG2, highlightthickness=0)
+    head.pack(fill="x", before=tabbar)   # 显式指定次序：head 的代码在 tabbar 之后，否则会被排到窗口底部
+    for i in range(68):
+        head.create_line(0, i, W, i, fill=lerp(HEAD_TOP, HEAD_BOT, i / 68))
+    head.create_text(30, 34, text="⚡", font=("Segoe UI Emoji", 21), fill="#ffd93d")
+    title_txt = head.create_text(62, 26, text="飞 传", font=(FONT, 18, "bold"), fill=ACCENT, anchor="w")
+    head.create_text(62, 48, text="局域网文件互传 · 免安装 · 不联网", font=(FONT, 9), fill=DIM, anchor="w")
+    status_txt = head.create_text(302, 25, text="🟢 服务运行中 · 端口 %d" % PORT,
+                                  font=(FONT, 10, "bold"), fill="#7ed957", anchor="w")
+    head.create_text(302, 47, text="本机 " + PC_NAME, font=(FONT, 9), fill=DIM, anchor="w")
 
     def pulse():
-        colors = ["#7fd0ff", "#a5d8ff", "#ffffff", "#a5d8ff"]
+        colors = [ACCENT, "#a5d8ff", "#ffffff", "#a5d8ff"]
         head.itemconfig(title_txt, fill=colors[int(time.time() * 2) % 4])
         root.after(500, pulse)
     pulse()
 
-    # ---------- 二维码卡片 ----------
-    qr_cv = make_card(250, pady=(10, 0))
-    card_title(qr_cv, "手机扫码，直接连接", y=30)
-    qr_cv.create_text(24, 52, text="同一 WiFi 免密钥直连 · 也可手输下方网址", font=("Microsoft YaHei", 10), fill=DIM, anchor="w")
-    url_txt = qr_cv.create_text(24, 74, text=primary, font=("Consolas", 13, "bold"), fill=ACCENT, anchor="w")
-    key_txt = qr_cv.create_text(24, 96, text="", font=("Consolas", 9), fill="#6f9cc0", anchor="w")
-    qr_cv.create_text(24, 118, text="点网址复制 · 含密钥地址供公网穿透分享", font=("Microsoft YaHei", 9), fill=DIM, anchor="w")
-    qr_box = tk.Canvas(qr_cv, width=190, height=190, bg="white", highlightthickness=0)
-    qr_cv.create_window(CW - 116, 125, window=qr_box)
+    # ---------- 连接卡：手机扫码 + 地址 + 连接码（顶部常驻，切标签页也不消失） ----------
+    qr_cv = make_card(214, pady=(8, 0), parent=root, before=tabbar)
+    card_title(qr_cv, "📱 手机扫码直连", y=28)
+    qr_cv.create_text(CW - 24, 28, text="同一 WiFi 内免密钥", font=(FONT, 9), fill=DIM, anchor="e")
+    url_txt = qr_cv.create_text(24, 60, text=primary, font=("Consolas", 14, "bold"), fill=ACCENT, anchor="w")
+    qr_cv.create_text(24, 82, text="↑ 点网址即复制", font=(FONT, 8), fill=DIM, anchor="w")
+    key_txt = qr_cv.create_text(24, 104, text="", font=("Consolas", 8), fill="#6f9cc0", anchor="w")
+    pin_line = qr_cv.create_text(24, 132, text="", font=(FONT, 10, "bold"), fill="#ffd93d", anchor="w")
+    qr_cv.create_text(24, 158, text="给公网/外地的人访问：用上面那条带 key 的地址，或让他输连接码",
+                      font=(FONT, 8), fill=DIM, anchor="w")
+    qr_box = tk.Canvas(qr_cv, width=176, height=176, bg="white", highlightthickness=0)
+    qr_cv.create_window(CW - 106, 110, window=qr_box)
 
     def draw_qr(text):
         """重绘二维码（控件必须与二维码背景同色，否则透底色导致扫描失败）"""
@@ -4998,8 +5044,8 @@ def run_gui(httpd):
             m = None
         if m:
             n = len(m)
-            scale = (190 - 20) // n
-            off = (190 - n * scale) // 2
+            scale = (176 - 20) // n
+            off = (176 - n * scale) // 2
             for yy in range(n):
                 for xx in range(n):
                     if m[yy][xx]:
@@ -5007,13 +5053,13 @@ def run_gui(httpd):
                                                 off + (xx + 1) * scale, off + (yy + 1) * scale,
                                                 fill="#000", width=0)
         else:
-            qr_box.create_text(95, 95, text="二维码生成失败\n请手动输入网址", fill="#555",
-                               font=("Microsoft YaHei", 11))
+            qr_box.create_text(88, 88, text="二维码生成失败\n请手动输入网址", fill="#555",
+                               font=(FONT, 11))
     draw_qr(primary)
-    scan_line = qr_cv.create_line(CW - 204, 40, CW - 30, 40, fill="#4dd0e1", width=2)
+    scan_line = qr_cv.create_line(CW - 190, 24, CW - 22, 24, fill="#4dd0e1", width=2)
     def scan_anim():
-        y = 40 + (time.time() * 60 % 150)
-        qr_cv.coords(scan_line, CW - 204, y, CW - 30, y)
+        y = 24 + (time.time() * 60 % 168)
+        qr_cv.coords(scan_line, CW - 190, y, CW - 22, y)
         root.after(40, scan_anim)
     scan_anim()
 
@@ -5040,14 +5086,14 @@ def run_gui(httpd):
     qr_cv.tag_bind(key_txt, "<Enter>", lambda e: qr_cv.config(cursor="hand2"))
     qr_cv.tag_bind(key_txt, "<Leave>", lambda e: qr_cv.config(cursor=""))
 
-    # ---------- 消息卡片 ----------
-    msg_cv = make_card(330)
-    card_title(msg_cv, "💬 设备消息", y=30)
-    msg_cv.create_text(CW - 24, 30, text="点气泡即复制 · 保存 200 条", font=("Microsoft YaHei", 9), fill=DIM, anchor="e")
+    # ---------- ① 消息标签页 ----------
+    msg_cv = make_card(430, pady=(10, 0), parent=pages["msg"])
+    card_title(msg_cv, "💬 设备消息", y=28)
+    msg_cv.create_text(CW - 24, 28, text="点气泡即复制 · 保留 200 条", font=(FONT, 9), fill=DIM, anchor="e")
 
-    chat = tk.Text(msg_cv, width=78, height=10, bg="#0a1a2c", fg=FG, bd=0,
-                   font=("Microsoft YaHei", 10), padx=10, pady=8, wrap="word", state="disabled")
-    msg_cv.create_window(24, 48, window=chat, anchor="nw", width=CW - 48, height=190)
+    chat = tk.Text(msg_cv, width=78, height=14, bg="#0a1a2c", fg=FG, bd=0,
+                   font=(FONT, 10), padx=10, pady=8, wrap="word", state="disabled")
+    msg_cv.create_window(24, 46, window=chat, anchor="nw", width=CW - 48, height=286)
     chat.tag_config("self", justify="right", background="#2f7fd1", foreground="#ffffff",
                     lmargin1=90, lmargin2=90, rmargin=10, spacing1=4, spacing3=4)
     chat.tag_config("other", justify="left", background="#22456b", foreground=FG,
@@ -5069,9 +5115,9 @@ def run_gui(httpd):
                 return
     chat.bind("<Button-1>", on_chat_click)
 
-    chat_in = tk.Entry(msg_cv, font=("Microsoft YaHei", 11), bg="#0a1a2c", fg=FG,
+    chat_in = tk.Entry(msg_cv, font=(FONT, 11), bg="#0a1a2c", fg=FG,
                        bd=0, insertbackground=FG)
-    msg_cv.create_window(24, 252, window=chat_in, anchor="nw", width=CW - 150, height=30)
+    msg_cv.create_window(24, 348, window=chat_in, anchor="nw", width=CW - 150, height=32)
     toast_var = tk.StringVar(value="")
 
     def send_from_gui(text):
@@ -5105,15 +5151,15 @@ def run_gui(httpd):
     def gui_send():
         if send_from_gui(chat_in.get()):
             chat_in.delete(0, "end")
-    send_btn = tk.Canvas(msg_cv, width=64, height=30, bg=CARD, highlightthickness=0)
-    msg_cv.create_window(CW - 86, 252, window=send_btn, anchor="nw")
-    round_rect(send_btn, 2, 2, 62, 28, r=14, fill="#2f7fd1")
-    send_btn.create_text(32, 15, text="发送", font=("Microsoft YaHei", 10, "bold"), fill="#fff")
+    send_btn = tk.Canvas(msg_cv, width=68, height=32, bg=CARD, highlightthickness=0)
+    msg_cv.create_window(CW - 90, 348, window=send_btn, anchor="nw")
+    round_rect(send_btn, 2, 2, 66, 30, r=15, fill="#2f7fd1")
+    send_btn.create_text(34, 16, text="发送", font=(FONT, 10, "bold"), fill="#fff")
     send_btn.bind("<Button-1>", lambda e: gui_send())
-    clip_btn = tk.Canvas(msg_cv, width=40, height=30, bg=CARD, highlightthickness=0)
-    msg_cv.create_window(CW - 146, 252, window=clip_btn, anchor="nw")
-    round_rect(clip_btn, 2, 2, 38, 28, r=14, fill="#22456b")
-    clip_btn.create_text(20, 15, text="📋", font=("Segoe UI Emoji", 11), fill="#fff")
+    clip_btn = tk.Canvas(msg_cv, width=44, height=32, bg=CARD, highlightthickness=0)
+    msg_cv.create_window(CW - 148, 348, window=clip_btn, anchor="nw")
+    round_rect(clip_btn, 2, 2, 42, 30, r=15, fill="#22456b")
+    clip_btn.create_text(22, 16, text="📋", font=("Segoe UI Emoji", 11), fill="#fff")
     def clip_send(e):
         try:
             text = root.clipboard_get()
@@ -5123,7 +5169,7 @@ def run_gui(httpd):
         except tk.TclError:
             toast_var.set("剪贴板是空的")
     clip_btn.bind("<Button-1>", clip_send)
-    toast_txt = msg_cv.create_text(24, 300, text="", font=("Microsoft YaHei", 9), fill="#7ed957", anchor="w")
+    toast_txt = msg_cv.create_text(24, 398, text="", font=(FONT, 9), fill="#7ed957", anchor="w")
     toast_var.trace_add("write", lambda *a: msg_cv.itemconfig(toast_txt, text=toast_var.get()))
 
     def chat_enter(e):
@@ -5131,38 +5177,71 @@ def run_gui(httpd):
         return "break"
     chat_in.bind("<Return>", chat_enter)
 
-    # ---------- 设备 + 动态卡片 ----------
-    dev_cv = make_card(120)
+    # ---------- ② 设备标签页 ----------
+    dev_cv = make_card(330, pady=(10, 0), parent=pages["dev"])
     card_title(dev_cv, "🔗 在线设备", y=28)
-    dev_txt = dev_cv.create_text(24, 58, text="检测中…", font=("Microsoft YaHei", 11), fill=FG, anchor="nw")
-    dev_cv.create_text(24, 96, text="💾 共享目录：" + SHARE, font=("Microsoft YaHei", 9), fill=DIM, anchor="w")
-    host_in = tk.Entry(dev_cv, font=("Microsoft YaHei", 9), bg="#0a1a2c", fg=FG,
+    dev_txt = dev_cv.create_text(24, 64, text="检测中…", font=(FONT, 11), fill=FG, anchor="nw")
+    dev_cv.create_text(24, 112, text="💾 共享目录（手机传过来的文件都落在这里）", font=(FONT, 9), fill=DIM, anchor="w")
+    dev_cv.create_text(24, 132, text=SHARE, font=("Consolas", 9), fill=ACCENT, anchor="w")
+    dev_cv.create_text(24, 180, text="🌐 信任的穿透域名（白名单）", font=(FONT, 10, "bold"), fill=FG, anchor="w")
+    dev_cv.create_text(24, 202, text="只有登记在这里的域名，从公网访问才不会被 403 拒绝。\n"
+                                     "填 frp 面板 / FRP Manager 分配给这台电脑的域名或 IP（不带 http:// 和端口）。",
+                       font=(FONT, 8), fill=DIM, anchor="nw", justify="left")
+    host_in = tk.Entry(dev_cv, font=(FONT, 9), bg="#0a1a2c", fg=FG,
                        bd=0, insertbackground=FG, width=34)
-    host_in.insert(0, "穿透域名加白名单，如 abc.frp.example.com")
-    dev_cv.create_window(24, 106, window=host_in, anchor="nw")
+    dev_cv.create_window(24, 244, window=host_in, anchor="nw", width=CW - 190, height=28)
+    dev_cv.create_text(CW - 24, 258, text="← 回车添加", font=(FONT, 9), fill=DIM, anchor="e")
 
-    # ---------- 内网穿透面板 ----------
-    frp_cv = make_card(196)
-    card_title(frp_cv, "🌐 内网穿透（frp）")
-    frp_state_txt = frp_cv.create_text(CW - 24, 26, text="未安装", font=("Microsoft YaHei", 10, "bold"),
+    # ---------- ③ 穿透标签页（frp） ----------
+    # 2026-10-09 重做（用户反馈"这一栏是空的，我不知道怎么填"）：
+    #   ① 启动时从 frp/frpc.toml 读出已有配置回填；
+    #   ② 每个字段下面直接用灰字写清"该填什么"；
+    #   ③ 顶部一句话说明"你现在这套穿透是怎么来的"。
+    frp_cv = make_card(470, pady=(10, 0), parent=pages["frp"])
+    card_title(frp_cv, "🌐 内网穿透（frp）", y=28)
+    frp_state_txt = frp_cv.create_text(CW - 24, 28, text="未安装", font=(FONT, 10, "bold"),
                                        fill=DIM, anchor="e")
-    def frp_field(x, y, w, label, default=""):
-        frp_cv.create_text(x, y - 12, text=label, font=("Microsoft YaHei", 9), fill=DIM, anchor="w")
-        e = tk.Entry(frp_cv, font=("Microsoft YaHei", 9), bg="#0a1a2c", fg=FG, bd=0,
-                     insertbackground=FG, width=int(w / 8))
+
+    _fc = frp_read_conf()
+    _srv, _rport = _fc.get("server", ""), _fc.get("remotePort", "")
+    frp_cv.create_text(24, 56, text="现在是什么情况", font=(FONT, 10, "bold"), fill=ACCENT, anchor="w")
+    if _srv and _rport:
+        _now = (f"本机 frpc.toml 记录的穿透目标：{_srv}   →   公网端口 {_rport}\n"
+                f"对应的公网地址：http://{_srv}:{_rport}/")
+    else:
+        _now = "本机还没有 frp 配置记录（frp/frpc.toml 不存在或为空）。"
+    frp_cv.create_text(24, 80, text=_now, font=(FONT, 9), fill=FG, anchor="nw", justify="left",
+                       width=CW - 60)
+    frp_cv.create_text(24, 122, text="若穿透由外部工具（如 FRP Manager 服务）提供，下面的启停按钮**不用点** ——\n"
+                                     "只要把域名填到「设备」页的白名单即可。想改由飞传自己启停，再填下面参数。",
+                       font=(FONT, 8), fill=DIM, anchor="nw", justify="left", width=CW - 60)
+    frp_cv.create_text(24, 168, text="参数（已自动载入 frpc.toml 里的值，可直接改）", font=(FONT, 10, "bold"),
+                       fill=ACCENT, anchor="w")
+
+    def frp_field(x, y, w, label, default="", hint=""):
+        """一个「标签 + 输入框 + 灰字说明」的组合"""
+        frp_cv.create_text(x, y, text=label, font=(FONT, 9, "bold"), fill=FG, anchor="w")
+        e = tk.Entry(frp_cv, font=("Consolas", 9), bg="#0a1a2c", fg=FG, bd=0,
+                     insertbackground=FG, width=max(6, int(w / 9)))
         if default:
-            e.insert(0, default)
-        frp_cv.create_window(x, y, window=e, anchor="nw", width=w)
+            e.insert(0, str(default))
+        frp_cv.create_window(x, y + 16, window=e, anchor="nw", width=w, height=24)
+        if hint:
+            frp_cv.create_text(x, y + 44, text=hint, font=(FONT, 8), fill=DIM, anchor="w")
         return e
-    # 第一行：服务器与端口
-    frp_server = frp_field(24, 56, 190, "服务器地址", "")
-    frp_port = frp_field(224, 56, 70, "端口", "7000")
-    frp_rport = frp_field(304, 56, 100, "远程端口", "18765")
-    # 第二行：认证（面板型服务端填"用户标识"，标准 frps 填 Token）
-    frp_user = frp_field(24, 104, 190, "用户标识（面板型必填）", "")
-    frp_token = frp_field(224, 104, 180, "Token（标准 frps）", "")
-    # 第三行：隧道名（面板型必填，须与面板里注册的一致）
-    frp_pname = frp_field(24, 152, 190, "隧道名（面板型必填）", "")
+
+    frp_server = frp_field(24, 192, 260, "服务器地址", _fc.get("server", ""),
+                           "frps 的域名或 IP（面板里给你的那个）")
+    frp_port = frp_field(300, 192, 140, "服务端口", _fc.get("port", "") or "7000",
+                         "frps 的 bindPort（本机现用 1210）")
+    frp_user = frp_field(24, 270, 260, "用户标识", _fc.get("user", ""),
+                         "面板型服务端填面板给你的 user；标准 frps 留空")
+    frp_token = frp_field(300, 270, 140, "Token", _fc.get("token", ""),
+                          "标准 frps 才需要，面板型留空")
+    frp_pname = frp_field(24, 348, 260, "隧道名", _fc.get("proxyName", ""),
+                          "面板型必填，须与面板里注册的隧道名完全一致")
+    frp_rport = frp_field(300, 348, 140, "远程端口", _fc.get("remotePort", "") or "18765",
+                          "公网访问用的端口")
 
     def frp_status_refresh():
         st = frp_state()
@@ -5213,29 +5292,30 @@ def run_gui(httpd):
         toast_var.set(msg)
         frp_status_refresh()
 
-    frp_sbtn = tk.Canvas(frp_cv, width=76, height=28, bg=CARD, highlightthickness=0)
-    frp_cv.create_window(240, 148, window=frp_sbtn, anchor="nw")
-    round_rect(frp_sbtn, 2, 2, 74, 26, r=13, fill="#2a7a4a")
-    frp_sbtn.create_text(38, 14, text="▶ 启动", font=("Microsoft YaHei", 9, "bold"), fill="#fff")
+    frp_sbtn = tk.Canvas(frp_cv, width=118, height=32, bg=CARD, highlightthickness=0)
+    frp_cv.create_window(24, 420, window=frp_sbtn, anchor="nw")
+    round_rect(frp_sbtn, 2, 2, 116, 30, r=15, fill="#2a7a4a")
+    frp_sbtn.create_text(59, 16, text="▶ 启动穿透", font=(FONT, 10, "bold"), fill="#fff")
     frp_sbtn.bind("<Button-1>", gui_frp_start)
-    frp_tbtn = tk.Canvas(frp_cv, width=76, height=28, bg=CARD, highlightthickness=0)
-    frp_cv.create_window(324, 148, window=frp_tbtn, anchor="nw")
-    round_rect(frp_tbtn, 2, 2, 74, 26, r=13, fill="#8a2a3a")
-    frp_tbtn.create_text(38, 14, text="⏹ 停止", font=("Microsoft YaHei", 9, "bold"), fill="#fff")
+    frp_tbtn = tk.Canvas(frp_cv, width=100, height=32, bg=CARD, highlightthickness=0)
+    frp_cv.create_window(154, 420, window=frp_tbtn, anchor="nw")
+    round_rect(frp_tbtn, 2, 2, 98, 30, r=15, fill="#8a2a3a")
+    frp_tbtn.create_text(50, 16, text="⏹ 停止", font=(FONT, 10, "bold"), fill="#fff")
     frp_tbtn.bind("<Button-1>", gui_frp_stop)
-    frp_cv.create_text(24, 182, text="面板型服务端：填「用户标识」+「面板里注册的隧道名」；标准 frps：填 Token",
-                       font=("Microsoft YaHei", 8), fill=DIM, anchor="w")
+    frp_cv.create_text(268, 436, text="首次启动会自动下载 frpc.exe（约 14 MB）", font=(FONT, 8),
+                       fill=DIM, anchor="w")
 
-    log_cv = make_card(150, pady=(12, 16))
-    card_title(log_cv, "📜 传输动态")
-    log_text = tk.Text(log_cv, width=86, height=5, bg="#0a1a2c", fg="#cfe7fb", bd=0,
-                       font=("Consolas", 10), state="disabled", padx=8, pady=4)
-    log_cv.create_window(24, 42, window=log_text, anchor="nw", width=CW - 48, height=96)
+    # ---------- ④ 动态标签页 ----------
+    log_cv = make_card(430, pady=(10, 0), parent=pages["log"])
+    card_title(log_cv, "📜 传输动态", y=28)
+    log_cv.create_text(CW - 24, 28, text="保留最近 200 条", font=(FONT, 9), fill=DIM, anchor="e")
+    log_text = tk.Text(log_cv, width=86, height=18, bg="#0a1a2c", fg="#cfe7fb", bd=0,
+                       font=("Consolas", 9), state="disabled", padx=8, pady=6)
+    log_cv.create_window(24, 46, window=log_text, anchor="nw", width=CW - 48, height=366)
 
-    # ---------- 底部控制（bottom 已在上面创建） ----------
+    # ---------- 连接卡里的开关（原底部条已撤，功能挪到连接卡/头部） ----------
     pin_var = tk.BooleanVar(value=bool(PINS))
     alerts_var = tk.BooleanVar(value=True)
-    pin_label = bottom.create_text(24, 14, text="", font=("Microsoft YaHei", 10, "bold"), fill="#ffd93d", anchor="w")
 
     def _fmt_left(sec):
         if sec is None:
@@ -5259,7 +5339,7 @@ def run_gui(httpd):
             txt = "🔒 连接码：" + "  ".join(parts)
         else:
             txt = "🔓 局域网免密钥（同 WiFi 直接访问）"
-        bottom.itemconfig(pin_label, text=txt)
+        qr_cv.itemconfig(pin_line, text=txt)
         # 局域网地址恒免密钥；换连接码会轮换密钥，需同步刷新备用（带密钥）地址
         p = cur_primary()
         qr_cv.itemconfig(url_txt, text=p)
@@ -5310,12 +5390,15 @@ def run_gui(httpd):
         gui_login()
         refresh_pin()
 
-    tk.Checkbutton(bottom, text="启用连接码（更安全）", variable=pin_var, command=toggle_pin,
-                   bg=BG1, fg=FG, activebackground=BG1, activeforeground=FG,
-                   font=("Microsoft YaHei", 10), highlightthickness=0).place(x=24, y=40)
-    tk.Checkbutton(bottom, text="🔔 手机来消息/文件时提醒我", variable=alerts_var,
-                   bg=BG1, fg=FG, activebackground=BG1, activeforeground=FG,
-                   font=("Microsoft YaHei", 10), highlightthickness=0).place(x=240, y=40)
+    _pin_chk = tk.Checkbutton(qr_cv, text="启用连接码", variable=pin_var, command=toggle_pin,
+                              bg=CARD_FILL, fg=FG, activebackground=CARD_FILL, activeforeground=FG,
+                              selectcolor=ENTRY_BG, font=(FONT, 9), highlightthickness=0, bd=0)
+    qr_cv.create_window(24, 184, window=_pin_chk, anchor="w")
+    _alert_chk = tk.Checkbutton(qr_cv, text="🔔 有人发消息/文件时提醒我", variable=alerts_var,
+                                bg=CARD_FILL, fg=FG, activebackground=CARD_FILL,
+                                activeforeground=FG, selectcolor=ENTRY_BG, font=(FONT, 9),
+                                highlightthickness=0, bd=0)
+    qr_cv.create_window(320, 184, window=_alert_chk, anchor="w")
     refresh_pin()
 
     def open_folder():
@@ -5339,9 +5422,12 @@ def run_gui(httpd):
         cv.tag_bind(tid, "<Enter>", on_enter)
         cv.tag_bind(r, "<Leave>", on_leave)
         cv.tag_bind(tid, "<Leave>", on_leave)
-    draw_btn(bottom, W - 210, 6, 94, 34, "📂 共享文件夹", "#2a5a8a", open_folder)
-    draw_btn(bottom, W - 106, 6, 84, 34, "❌ 退出", "#8a2a3a", root.destroy)
-    draw_btn(bottom, W - 314, 6, 96, 34, "🔄 换随机码", "#4a3a7a", roll_random_pin)
+    # 头部右侧两个按钮 + 连接卡里的换码按钮（原来的底部条已撤掉）
+    draw_btn(head, W - 190, 17, 96, 34, "📂 共享目录", "#2a5a8a", open_folder)
+    draw_btn(head, W - 86, 17, 72, 34, "❌ 退出", "#8a2a3a", root.destroy)
+    draw_btn(qr_cv, 140, 170, 100, 30, "🔄 换随机码", "#4a3a7a", roll_random_pin)
+
+    show_tab("msg")     # 默认停在「消息」页，并让标签高亮
 
     # ---------- 消息轮询（后台线程 + 队列；有连接码时自动登录携带 Cookie） ----------
     import http.cookiejar
@@ -5558,6 +5644,23 @@ def main():
     cli_mode = "--cli" in ARGS
     if os.name == "nt":
         os.system("")  # 让 Windows 终端支持 ANSI
+    # 用 pythonw.exe（无控制台）启动时 sys.stdout/stderr 是 None，任何 print 都会抛
+    # AttributeError。先把它们接到日志文件 —— 之后所有输出都留痕，且不会因缺控制台而崩。
+    # （2026-10-09：为支持「全 GUI 启动、不弹黑窗口」而加）
+    if sys.stdout is None or sys.stderr is None:
+        try:
+            _logdir = os.path.join(ROOT, "日志")
+            os.makedirs(_logdir, exist_ok=True)
+            _fh = open(os.path.join(_logdir, "飞传-运行日志.txt"), "a",
+                       encoding="utf-8", errors="replace", buffering=1)   # 行缓冲：被强杀也不丢关键行
+            _fh.write("\n===== %s 启动（无控制台模式）=====\n" % time.strftime("%Y-%m-%d %H:%M:%S"))
+            _fh.flush()
+            if sys.stdout is None:
+                sys.stdout = _fh
+            if sys.stderr is None:
+                sys.stderr = _fh
+        except OSError:
+            pass
     try:
         sys.stdout.reconfigure(errors="replace")   # 重定向到 GBK 管道时 emoji 不至于崩溃
     except Exception:
@@ -5651,8 +5754,21 @@ def main():
             return
         except Exception as e:
             import traceback
+            _tb = traceback.format_exc()
             print(f"  ⚠ GUI 启动失败（{e}），回退命令行模式")
-            traceback.print_exc()
+            print(_tb)
+            # 无控制台（双击 bat 走 pythonw）时用户看不到任何提示 → 弹窗告知
+            if getattr(sys, "__stdout__", "x") is None:
+                try:
+                    import ctypes
+                    _last = _tb.strip().splitlines()[-1][:300]
+                    ctypes.windll.user32.MessageBoxW(
+                        None,
+                        "飞传的桌面窗口启动失败，已退回浏览器模式。\n\n"
+                        + _last + "\n\n详细日志：日志\\飞传-运行日志.txt",
+                        "飞传 · 启动异常", 0x30)
+                except Exception:
+                    pass
 
     # 命令行模式
     if not cli_mode:
