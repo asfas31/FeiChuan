@@ -4925,7 +4925,7 @@ def run_gui(httpd):
     primary = cur_primary()
 
     root = tk.Tk()
-    root.title("飞传 · 局域网文件互传")
+    root.title("飞传 · 局域网文件互传  :%d" % PORT)
     root.configure(bg=BG1)
     W = 620
     # 自适应屏幕：窗口不超出可用高度
@@ -4935,7 +4935,8 @@ def run_gui(httpd):
     win_w = min(W, scr_w - 40)
     pos_x = max(10, scr_w - win_w - 24)
     root.geometry(f"{win_w}x{win_h}+{pos_x}+30")
-    root.minsize(560, 460)
+    root.minsize(W, 560)          # 不允许拖得比内容窄（否则右侧会被裁掉）
+    root.resizable(False, True)   # 只允许上下调整高度
     root.attributes("-topmost", True)   # 置顶，避免被其他窗口挡住
 
     CW = W - 24   # 内容区宽度
@@ -5022,17 +5023,19 @@ def run_gui(httpd):
     pulse()
 
     # ---------- 连接卡：手机扫码 + 地址 + 连接码（顶部常驻，切标签页也不消失） ----------
-    qr_cv = make_card(214, pady=(8, 0), parent=root, before=tabbar)
+    # 2026-10-09 二次调整：之前右侧的说明文字与「提醒」勾选框压到了二维码上。
+    # 现在严格分左右两栏 —— 左栏所有文字/控件限制在 x ≤ 396，右栏 x 400~576 只放二维码。
+    qr_cv = make_card(224, pady=(8, 0), parent=root, before=tabbar)
     card_title(qr_cv, "📱 手机扫码直连", y=28)
-    qr_cv.create_text(CW - 24, 28, text="同一 WiFi 内免密钥", font=(FONT, 9), fill=DIM, anchor="e")
-    url_txt = qr_cv.create_text(24, 60, text=primary, font=("Consolas", 14, "bold"), fill=ACCENT, anchor="w")
-    qr_cv.create_text(24, 82, text="↑ 点网址即复制", font=(FONT, 8), fill=DIM, anchor="w")
+    qr_cv.create_text(168, 28, text="同一 WiFi 内免密钥", font=(FONT, 9), fill=DIM, anchor="w")
+    url_txt = qr_cv.create_text(24, 58, text=primary, font=("Consolas", 14, "bold"), fill=ACCENT, anchor="w")
+    qr_cv.create_text(24, 82, text="↑ 点地址即复制", font=(FONT, 8), fill=DIM, anchor="w")
     key_txt = qr_cv.create_text(24, 104, text="", font=("Consolas", 8), fill="#6f9cc0", anchor="w")
-    pin_line = qr_cv.create_text(24, 132, text="", font=(FONT, 10, "bold"), fill="#ffd93d", anchor="w")
-    qr_cv.create_text(24, 158, text="给公网/外地的人访问：用上面那条带 key 的地址，或让他输连接码",
-                      font=(FONT, 8), fill=DIM, anchor="w")
+    qr_cv.create_text(24, 124, text="（带 key 的地址用于分享给公网 / 外地的人）", font=(FONT, 8), fill=DIM, anchor="w")
+    pin_line = qr_cv.create_text(24, 154, text="", font=(FONT, 10, "bold"), fill="#ffd93d",
+                                 anchor="w", width=370)
     qr_box = tk.Canvas(qr_cv, width=176, height=176, bg="white", highlightthickness=0)
-    qr_cv.create_window(CW - 106, 110, window=qr_box)
+    qr_cv.create_window(CW - 106, 112, window=qr_box)
 
     def draw_qr(text):
         """重绘二维码（控件必须与二维码背景同色，否则透底色导致扫描失败）"""
@@ -5231,15 +5234,15 @@ def run_gui(httpd):
         return e
 
     frp_server = frp_field(24, 192, 260, "服务器地址", _fc.get("server", ""),
-                           "frps 的域名或 IP（面板里给你的那个）")
+                           "frps 的域名或 IP（面板给的）")
     frp_port = frp_field(300, 192, 140, "服务端口", _fc.get("port", "") or "7000",
-                         "frps 的 bindPort（本机现用 1210）")
+                         "frps 端口（本机 1210）")
     frp_user = frp_field(24, 270, 260, "用户标识", _fc.get("user", ""),
-                         "面板型服务端填面板给你的 user；标准 frps 留空")
+                         "面板型填面板给的 user，标准 frps 留空")
     frp_token = frp_field(300, 270, 140, "Token", _fc.get("token", ""),
-                          "标准 frps 才需要，面板型留空")
+                          "标准 frps 填 token")
     frp_pname = frp_field(24, 348, 260, "隧道名", _fc.get("proxyName", ""),
-                          "面板型必填，须与面板里注册的隧道名完全一致")
+                          "面板型必填，须与面板里注册的一致")
     frp_rport = frp_field(300, 348, 140, "远程端口", _fc.get("remotePort", "") or "18765",
                           "公网访问用的端口")
 
@@ -5393,12 +5396,13 @@ def run_gui(httpd):
     _pin_chk = tk.Checkbutton(qr_cv, text="启用连接码", variable=pin_var, command=toggle_pin,
                               bg=CARD_FILL, fg=FG, activebackground=CARD_FILL, activeforeground=FG,
                               selectcolor=ENTRY_BG, font=(FONT, 9), highlightthickness=0, bd=0)
-    qr_cv.create_window(24, 184, window=_pin_chk, anchor="w")
-    _alert_chk = tk.Checkbutton(qr_cv, text="🔔 有人发消息/文件时提醒我", variable=alerts_var,
+    qr_cv.create_window(24, 182, window=_pin_chk, anchor="w")
+    # 文案收短，避免右侧压到二维码（左栏硬边界 x=396）
+    _alert_chk = tk.Checkbutton(qr_cv, text="🔔 新消息提醒", variable=alerts_var,
                                 bg=CARD_FILL, fg=FG, activebackground=CARD_FILL,
                                 activeforeground=FG, selectcolor=ENTRY_BG, font=(FONT, 9),
                                 highlightthickness=0, bd=0)
-    qr_cv.create_window(320, 184, window=_alert_chk, anchor="w")
+    qr_cv.create_window(252, 182, window=_alert_chk, anchor="w")
     refresh_pin()
 
     def open_folder():
@@ -5425,9 +5429,25 @@ def run_gui(httpd):
     # 头部右侧两个按钮 + 连接卡里的换码按钮（原来的底部条已撤掉）
     draw_btn(head, W - 190, 17, 96, 34, "📂 共享目录", "#2a5a8a", open_folder)
     draw_btn(head, W - 86, 17, 72, 34, "❌ 退出", "#8a2a3a", root.destroy)
-    draw_btn(qr_cv, 140, 170, 100, 30, "🔄 换随机码", "#4a3a7a", roll_random_pin)
+    draw_btn(qr_cv, 140, 176, 100, 30, "🔄 换随机码", "#4a3a7a", roll_random_pin)
+
+    # 连接码点一下即复制（发给别人时常用）
+    def copy_pin(e=None):
+        snap2 = pin_snapshot()
+        if not snap2["codes"]:
+            toast_var.set("当前未启用连接码（局域网内免密钥）")
+            return
+        txt2 = "  ".join(snap2["codes"])
+        root.clipboard_clear()
+        root.clipboard_append(txt2)
+        toast_var.set("📋 连接码已复制：" + txt2)
+        root.after(2000, lambda: toast_var.set(""))
+    qr_cv.tag_bind(pin_line, "<Button-1>", copy_pin)
+    qr_cv.tag_bind(pin_line, "<Enter>", lambda e: qr_cv.config(cursor="hand2"))
+    qr_cv.tag_bind(pin_line, "<Leave>", lambda e: qr_cv.config(cursor=""))
 
     show_tab("msg")     # 默认停在「消息」页，并让标签高亮
+    root.after(300, chat_in.focus_set)   # 打开就能直接打字
 
     # ---------- 消息轮询（后台线程 + 队列；有连接码时自动登录携带 Cookie） ----------
     import http.cookiejar
