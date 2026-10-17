@@ -3069,8 +3069,91 @@ def pin_expiry_loop():
 
 
 # ================= 网页界面（内置） =================
+# ── UI Skin System v1.0 ───────────────────────────────────────────────────────
+# 「控件写行为，Token 写长相」：组件 CSS 只引用 var(--xxx)，换肤只改 <html data-skin="...">。
+# 6 套皮肤 × 29 Token 的取值来自规范（skin-tokens.css）；额外补 2 个 Token：
+#   --primary-rgb / --accent-rgb —— 旧样式里有大量 rgba(127,208,255,.x) 这类写法，
+#   必须能跟着皮肤走（利用 CSS 变量在 rgb() 里做分量替换）。
+SKIN_CSS = r'''
+/* qinglan 青蓝 · 浅色 · 冷静工具感（默认） */
+html[data-skin="qinglan"]{
+  --primary:#4f8cff; --primary-hover:#3a75e6; --primary-soft:#e8f0fe; --primary-soft-hover:#d9e8fd; --on-primary:#ffffff;
+  --bg:#f4f5f9; --card:#ffffff; --card-2:#f7f8fc; --text:#1a1a2e; --text-sec:#8c8fa6; --text-disabled:#b9bccd;
+  --border:#e6e8f0; --divider:#eef0f5;
+  --success:#16a34a; --success-soft:#e9f9ef; --warning:#d97706; --warning-soft:#fdf3e3; --danger:#ef4444; --danger-soft:#fdecec;
+  --shadow:0 2px 12px rgba(26,26,46,.05); --shadow-hover:0 6px 24px rgba(26,26,46,.10);
+  --glow:0 4px 14px rgba(79,140,255,.35); --ring:rgba(79,140,255,.18); --mask:rgba(26,26,46,.45);
+  --grad-a:#4f8cff; --grad-b:#7c3aed; --r-sm:8px; --r-md:12px; --r-lg:16px;
+  --primary-rgb:79,140,255; --accent-rgb:124,58,237;
+}
+/* mohei 夜墨 · 深色 · 常驻后台工具（最接近飞传原本的深蓝观感） */
+html[data-skin="mohei"]{
+  --primary:#6ea0ff; --primary-hover:#85b1ff; --primary-soft:rgba(110,160,255,.16); --primary-soft-hover:rgba(110,160,255,.26); --on-primary:#10131c;
+  --bg:#16181f; --card:#21242d; --card-2:#2a2e39; --text:#edf0f7; --text-sec:#949aab; --text-disabled:#5b6070;
+  --border:#343846; --divider:#2b2f3b;
+  --success:#34d399; --success-soft:rgba(52,211,153,.15); --warning:#fbbf24; --warning-soft:rgba(251,191,36,.15); --danger:#f87171; --danger-soft:rgba(248,113,113,.15);
+  --shadow:0 2px 12px rgba(0,0,0,.40); --shadow-hover:0 6px 24px rgba(0,0,0,.55);
+  --glow:0 4px 14px rgba(110,160,255,.28); --ring:rgba(110,160,255,.30); --mask:rgba(0,0,0,.62);
+  --grad-a:#6ea0ff; --grad-b:#a78bfa; --r-sm:8px; --r-md:12px; --r-lg:16px;
+  --primary-rgb:110,160,255; --accent-rgb:167,139,250;
+}
+/* songlv 松绿 · 浅色 · 健康/效率 */
+html[data-skin="songlv"]{
+  --primary:#10b981; --primary-hover:#0ca673; --primary-soft:#e5f7ef; --primary-soft-hover:#d3f0e3; --on-primary:#ffffff;
+  --bg:#f2f6f3; --card:#ffffff; --card-2:#f4f9f6; --text:#17241d; --text-sec:#7d8b83; --text-disabled:#adb9b1;
+  --border:#dfeae3; --divider:#e9f1ec;
+  --success:#16a34a; --success-soft:#e9f9ef; --warning:#d97706; --warning-soft:#fdf3e3; --danger:#ef4444; --danger-soft:#fdecec;
+  --shadow:0 2px 12px rgba(23,36,29,.05); --shadow-hover:0 6px 24px rgba(23,36,29,.10);
+  --glow:0 4px 14px rgba(16,185,129,.32); --ring:rgba(16,185,129,.18); --mask:rgba(23,36,29,.45);
+  --grad-a:#10b981; --grad-b:#14b8a6; --r-sm:10px; --r-md:14px; --r-lg:18px;
+  --primary-rgb:16,185,129; --accent-rgb:20,184,166;
+}
+/* kongzi 空紫 · 浅色 · 创意/AI */
+html[data-skin="kongzi"]{
+  --primary:#8b5cf6; --primary-hover:#7644e3; --primary-soft:#f1ebfe; --primary-soft-hover:#e5dbfc; --on-primary:#ffffff;
+  --bg:#f5f4fa; --card:#ffffff; --card-2:#f8f6fd; --text:#23203a; --text-sec:#8f8aa8; --text-disabled:#b6b2c9;
+  --border:#e8e5f2; --divider:#efecf7;
+  --success:#16a34a; --success-soft:#e9f9ef; --warning:#d97706; --warning-soft:#fdf3e3; --danger:#ef4444; --danger-soft:#fdecec;
+  --shadow:0 2px 12px rgba(35,32,58,.05); --shadow-hover:0 6px 24px rgba(35,32,58,.10);
+  --glow:0 4px 14px rgba(139,92,246,.32); --ring:rgba(139,92,246,.18); --mask:rgba(35,32,58,.45);
+  --grad-a:#8b5cf6; --grad-b:#d946ef; --r-sm:10px; --r-md:16px; --r-lg:20px;
+  --primary-rgb:139,92,246; --accent-rgb:217,70,239;
+}
+/* xiaocheng 霞橙 · 浅色暖调 · 社交/活动 */
+html[data-skin="xiaocheng"]{
+  --primary:#ef7016; --primary-hover:#d65f08; --primary-soft:#fdf0e2; --primary-soft-hover:#fbe4cc; --on-primary:#ffffff;
+  --bg:#f9f5ef; --card:#fffdfa; --card-2:#faf4ec; --text:#2a2118; --text-sec:#948676; --text-disabled:#bdb1a2;
+  --border:#eee3d3; --divider:#f3eabd;
+  --success:#16a34a; --success-soft:#e9f9ef; --warning:#b45309; --warning-soft:#fbf0dd; --danger:#e5484d; --danger-soft:#fdebed;
+  --shadow:0 2px 12px rgba(42,33,24,.06); --shadow-hover:0 6px 24px rgba(42,33,24,.12);
+  --glow:0 4px 14px rgba(239,112,22,.32); --ring:rgba(239,112,22,.18); --mask:rgba(42,33,24,.45);
+  --grad-a:#f59e0b; --grad-b:#ef4444; --r-sm:12px; --r-md:16px; --r-lg:20px;
+  --primary-rgb:239,112,22; --accent-rgb:239,68,68;
+}
+/* xuanqing 玄青 · OLED 纯黑 · 高对比极客 */
+html[data-skin="xuanqing"]{
+  --primary:#2dd4bf; --primary-hover:#4ae3d0; --primary-soft:rgba(45,212,191,.14); --primary-soft-hover:rgba(45,212,191,.24); --on-primary:#06231f;
+  --bg:#05070c; --card:#10141c; --card-2:#171c26; --text:#e9edf5; --text-sec:#8b93a5; --text-disabled:#4c5364;
+  --border:#232a37; --divider:#1b212c;
+  --success:#34d399; --success-soft:rgba(52,211,153,.14); --warning:#fbbf24; --warning-soft:rgba(251,191,36,.14); --danger:#fb7185; --danger-soft:rgba(251,113,133,.14);
+  --shadow:0 2px 12px rgba(0,0,0,.55); --shadow-hover:0 6px 24px rgba(0,0,0,.70);
+  --glow:0 4px 16px rgba(45,212,191,.30); --ring:rgba(45,212,191,.35); --mask:rgba(0,0,0,.75);
+  --grad-a:#2dd4bf; --grad-b:#38bdf8; --r-sm:10px; --r-md:14px; --r-lg:20px;
+  --primary-rgb:45,212,191; --accent-rgb:56,189,248;
+}
+/* 未设置 data-skin 时按青蓝渲染（兜底） */
+html:not([data-skin]){ --primary:#4f8cff; --primary-hover:#3a75e6; --primary-soft:#e8f0fe; --primary-soft-hover:#d9e8fd; --on-primary:#ffffff;
+  --bg:#f4f5f9; --card:#ffffff; --card-2:#f7f8fc; --text:#1a1a2e; --text-sec:#8c8fa6; --text-disabled:#b9bccd;
+  --border:#e6e8f0; --divider:#eef0f5;
+  --success:#16a34a; --success-soft:#e9f9ef; --warning:#d97706; --warning-soft:#fdf3e3; --danger:#ef4444; --danger-soft:#fdecec;
+  --shadow:0 2px 12px rgba(26,26,46,.05); --shadow-hover:0 6px 24px rgba(26,26,46,.10);
+  --glow:0 4px 14px rgba(79,140,255,.35); --ring:rgba(79,140,255,.18); --mask:rgba(26,26,46,.45);
+  --grad-a:#4f8cff; --grad-b:#7c3aed; --r-sm:8px; --r-md:12px; --r-lg:16px;
+  --primary-rgb:79,140,255; --accent-rgb:124,58,237; }
+'''
+
 UI_HTML = r'''<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-skin="qinglan">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -3078,18 +3161,18 @@ UI_HTML = r'''<!DOCTYPE html>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon.png">
 <title>飞传 · 局域网文件互传</title>
-<style>
+<style>/*__SKIN__*/
 * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 body {
   min-height: 100vh; font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
-  background: linear-gradient(160deg, #0f2b46 0%, #123c5c 45%, #0d2a42 100%);
-  color: #eaf4ff; padding: 18px 14px 40px; user-select: none;
+  background: linear-gradient(160deg, var(--bg) 0%, var(--card) 45%, var(--bg) 100%);
+  color: var(--text); padding: 18px 14px 40px; user-select: none;
 }
 .wrap { max-width: 1060px; margin: 0 auto; }
 header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
 .logo { font-size: 30px; }
 h1 { font-size: 26px; letter-spacing: 2px; }
-.sub { color: #9cc3e4; font-size: 13px; margin-top: 3px; }
+.sub { color: var(--text-sec); font-size: 13px; margin-top: 3px; }
 .pcname { margin-left: auto; background: rgba(255,255,255,.1); border-radius: 999px; padding: 6px 14px; font-size: 13px; }
 .qr-card {
   display: flex; gap: 14px; align-items: center; background: rgba(255,255,255,.08);
@@ -3097,7 +3180,7 @@ h1 { font-size: 26px; letter-spacing: 2px; }
 }
 .qr-card canvas { border-radius: 10px; background: #fff; width: 116px; height: 116px; }
 .qr-card .t { font-size: 14px; line-height: 1.7; }
-.qr-card .u { font-weight: 800; color: #7fd0ff; word-break: break-all; }
+.qr-card .u { font-weight: 800; color: var(--primary); word-break: break-all; }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 /* 窄屏：单列排布，二维码改为竖排（**不隐藏** —— 手机也要能扫码/转发） */
 @media (max-width: 760px) {
@@ -3109,55 +3192,55 @@ h1 { font-size: 26px; letter-spacing: 2px; }
   border: 1px solid transparent;
   border-radius: 16px; padding: 16px; backdrop-filter: blur(4px);
   background: linear-gradient(rgba(20,48,78,.72), rgba(16,40,66,.78)) padding-box,
-              linear-gradient(135deg, rgba(127,208,255,.55), rgba(124,77,255,.28) 50%, rgba(127,208,255,.2)) border-box;
+              linear-gradient(135deg, rgba(var(--primary-rgb),.55), rgba(var(--accent-rgb),.28) 50%, rgba(var(--primary-rgb),.2)) border-box;
 }
-.card h2 { font-size: 15px; color: #bfe0ff; margin-bottom: 12px; display: flex; align-items: center; gap: 6px; }
+.card h2 { font-size: 15px; color: var(--text); margin-bottom: 12px; display: flex; align-items: center; gap: 6px; }
 .card h2 .act { margin-left: auto; }
 .btn {
   border: none; font-family: inherit; font-weight: 700; font-size: 13px; cursor: pointer;
-  background: rgba(127,208,255,.18); color: #bfe6ff; border-radius: 999px; padding: 6px 14px;
+  background: rgba(var(--primary-rgb),.18); color: var(--text); border-radius: 999px; padding: 6px 14px;
   transition: transform .08s;
 }
 .btn:active { transform: scale(.95); }
-.btn.danger { background: rgba(255,120,120,.18); color: #ffb3b3; }
+.btn.danger { background: rgba(255,120,120,.18); color: var(--danger); }
 #drop {
-  border: 2px dashed rgba(127,208,255,.45); border-radius: 14px; padding: 26px 14px;
+  border: 2px dashed rgba(var(--primary-rgb),.45); border-radius: 14px; padding: 26px 14px;
   text-align: center; cursor: pointer; transition: background .15s, border-color .15s;
 }
-#drop:hover, #drop.over { background: rgba(127,208,255,.1); border-color: #7fd0ff; }
+#drop:hover, #drop.over { background: rgba(var(--primary-rgb),.1); border-color: var(--primary); }
 #drop .big { font-size: 34px; display: inline-block; }
-#drop .t { margin-top: 6px; font-size: 14px; color: #cfe7fb; }
-#drop .s { margin-top: 3px; font-size: 12px; color: #8fb4d4; }
+#drop .t { margin-top: 6px; font-size: 14px; color: var(--text); }
+#drop .s { margin-top: 3px; font-size: 12px; color: var(--text-sec); }
 .up-item { margin-top: 10px; font-size: 12.5px; }
 .up-item .name { display: flex; justify-content: space-between; gap: 8px; }
 .up-item .bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.12); margin-top: 5px; overflow: hidden; }
-.up-item .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #4dd0e1, #7fd0ff); border-radius: 3px; transition: width .15s; }
-.up-item .sp { color: #8fb4d4; }
+.up-item .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--primary), var(--primary)); border-radius: 3px; transition: width .15s; }
+.up-item .sp { color: var(--text-sec); }
 #files { display: flex; flex-direction: column; gap: 8px; max-height: 420px; overflow: auto; }
 .f-row {
   display: flex; align-items: center; gap: 10px; background: rgba(255,255,255,.06);
   border-radius: 12px; padding: 9px 12px;
 }
 .f-ico {
-  font-size: 20px; background: rgba(127,208,255,.13); border-radius: 10px;
+  font-size: 20px; background: rgba(var(--primary-rgb),.13); border-radius: 10px;
   width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;
 }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb { background: rgba(127,208,255,.3); border-radius: 4px; }
+::-webkit-scrollbar-thumb { background: rgba(var(--primary-rgb),.3); border-radius: 4px; }
 ::-webkit-scrollbar-track { background: transparent; }
-#chat-send { background: linear-gradient(135deg, #2f7fd1, #4da3ff); border: none; }
+#chat-send { background: linear-gradient(135deg, var(--primary), var(--primary-hover)); border: none; }
 #chat-send:hover { filter: brightness(1.12); }
 #drop .big { display: inline-block; animation: bob 2.4s ease-in-out infinite; }
 .f-body { flex: 1; min-width: 0; }
 .f-name { font-size: 13.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.f-meta { font-size: 11.5px; color: #8fb4d4; margin-top: 2px; }
+.f-meta { font-size: 11.5px; color: var(--text-sec); margin-top: 2px; }
 .f-act { display: flex; gap: 6px; }
 .icon-btn {
-  border: none; background: rgba(255,255,255,.1); color: #dceeff; width: 30px; height: 30px;
+  border: none; background: rgba(255,255,255,.1); color: var(--text); width: 30px; height: 30px;
   border-radius: 9px; cursor: pointer; font-size: 14px;
 }
 .icon-btn:hover { background: rgba(255,255,255,.2); }
-.empty { text-align: center; color: #8fb4d4; font-size: 13px; padding: 26px 0; }
+.empty { text-align: center; color: var(--text-sec); font-size: 13px; padding: 26px 0; }
 #msgs {
   height: 250px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;
   padding: 8px; background: rgba(0,0,0,.16); border-radius: 12px;
@@ -3167,10 +3250,10 @@ h1 { font-size: 26px; letter-spacing: 2px; }
   cursor: pointer; word-break: break-all; line-height: 1.55;
   animation: bubbleIn .28s cubic-bezier(.2,1.2,.4,1) both;
 }
-.bubble.self { align-self: flex-end; background: linear-gradient(135deg, #2f7fd1, #4da3ff); border-bottom-right-radius: 4px; }
+.bubble.self { align-self: flex-end; background: linear-gradient(135deg, var(--primary), var(--primary-hover)); border-bottom-right-radius: 4px; }
 .bubble.other { align-self: flex-start; background: rgba(255,255,255,.13); border-bottom-left-radius: 4px; }
 .bubble.sys {
-  align-self: center; background: rgba(127,208,255,.12); color: #9cc9ea;
+  align-self: center; background: rgba(var(--primary-rgb),.12); color: var(--text-sec);
   font-size: 11.5px; cursor: default; padding: 4px 14px; border-radius: 999px;
 }
 .bubble.sys:hover { transform: none; }
@@ -3179,16 +3262,16 @@ h1 { font-size: 26px; letter-spacing: 2px; }
 .chat-row { display: flex; gap: 8px; margin-top: 10px; align-items: stretch; }
 #chat-in {
   flex: 1; resize: none; border: 1px solid rgba(255,255,255,.18); border-radius: 10px;
-  background: rgba(0,0,0,.2); color: #eaf4ff; padding: 9px 10px;
+  background: rgba(0,0,0,.2); color: var(--text); padding: 9px 10px;
   font-family: inherit; font-size: 13px; outline: none; min-height: 40px; max-height: 110px;
 }
-#chat-in:focus { border-color: #7fd0ff; }
+#chat-in:focus { border-color: var(--primary); }
 #clip-send { width: 44px; font-size: 17px; border-radius: 10px; }
 .row { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
 .d-row { display: flex; align-items: center; gap: 10px; font-size: 13px; padding: 7px 4px; border-bottom: 1px dashed rgba(255,255,255,.08); }
-.d-row .dot { width: 8px; height: 8px; border-radius: 50%; background: #7ed957; box-shadow: 0 0 6px #7ed957; }
+.d-row .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--success); box-shadow: 0 0 6px var(--success); }
 .d-row .ip { font-weight: 700; }
-.d-row .pl { margin-left: auto; color: #8fb4d4; font-size: 12px; }
+.d-row .pl { margin-left: auto; color: var(--text-sec); font-size: 12px; }
 footer { text-align: center; color: #6f93b4; font-size: 12px; margin-top: 22px; line-height: 1.8; }
 #lock {
   position: fixed; inset: 0; background: rgba(8,20,34,.92); backdrop-filter: blur(6px);
@@ -3198,13 +3281,13 @@ footer { text-align: center; color: #6f93b4; font-size: 12px; margin-top: 22px; 
 #lock .t { font-size: 17px; margin-bottom: 14px; }
 #lock input {
   width: 160px; text-align: center; font-size: 26px; letter-spacing: 8px; padding: 10px;
-  border-radius: 12px; border: 2px solid rgba(127,208,255,.5); background: rgba(0,0,0,.3); color: #fff; outline: none;
+  border-radius: 12px; border: 2px solid rgba(var(--primary-rgb),.5); background: rgba(0,0,0,.3); color: #fff; outline: none;
   transition: border-color .2s, box-shadow .2s;
 }
-#lock input.ok { border-color: #7ed957; box-shadow: 0 0 14px rgba(126,217,87,.55); }
+#lock input.ok { border-color: var(--success); box-shadow: 0 0 14px rgba(126,217,87,.55); }
 #lock input.bad { border-color: #ff8080; box-shadow: 0 0 14px rgba(255,128,128,.45); }
-#lock .pin-hint { color: #8fb4d4; font-size: 12px; margin-top: 8px; min-height: 16px; }
-#lock .err { color: #ffb3b3; font-size: 13px; margin-top: 6px; min-height: 18px; font-weight: 700; }
+#lock .pin-hint { color: var(--text-sec); font-size: 12px; margin-top: 8px; min-height: 16px; }
+#lock .err { color: var(--danger); font-size: 13px; margin-top: 6px; min-height: 18px; font-weight: 700; }
 @keyframes shake {
   0%, 100% { transform: translateX(0); }
   20% { transform: translateX(-8px); }
@@ -3215,7 +3298,7 @@ footer { text-align: center; color: #6f93b4; font-size: 12px; margin-top: 22px; 
 #lock .panel.shake { animation: shake .42s; }
 #toasts { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 60; display: flex; flex-direction: column; gap: 8px; align-items: center; }
 .toast {
-  background: rgba(12,30,50,.95); border: 1px solid rgba(127,208,255,.4); color: #dceeff;
+  background: rgba(12,30,50,.95); border: 1px solid rgba(var(--primary-rgb),.4); color: var(--text);
   border-radius: 999px; padding: 9px 20px; font-size: 13.5px; font-weight: 700;
   animation: pop .25s;
 }
@@ -3223,18 +3306,18 @@ footer { text-align: center; color: #6f93b4; font-size: 12px; margin-top: 22px; 
 .mini-sel {
   font-family: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer;
   border: none; border-radius: 999px; padding: 5px 10px;
-  background: rgba(127,208,255,.18); color: #bfe6ff; outline: none;
+  background: rgba(var(--primary-rgb),.18); color: var(--text); outline: none;
 }
 .mini-sel option { color: #1f2d3d; }
 .target-chip {
   font-weight: 700; font-size: 11px; cursor: pointer;
-  background: rgba(255,217,61,.18); color: #ffd93d;
+  background: rgba(255,217,61,.18); color: var(--warning);
   border: 1px solid rgba(255,217,61,.4); border-radius: 999px; padding: 2px 10px;
 }
 .d-act { display: flex; gap: 4px; margin-left: 8px; }
 
 /* ---------- 亮色主题 ---------- */
-body.light { background: linear-gradient(160deg, #e4edf7 0%, #d3e2f2 45%, #e9f1f9 100%); color: #24384c; }
+body.light { background: linear-gradient(160deg, #e4edf7 0%, #d3e2f2 45%, #e9f1f9 100%); color: var(--border); }
 body.light .sub, body.light .f-meta, body.light .up-item .sp, body.light .empty,
 body.light .d-row .pl, body.light footer, body.light .qr-card .t { color: #64829e; }
 body.light .pcname { background: rgba(0,0,0,.06); }
@@ -3243,38 +3326,38 @@ body.light .card {
   background: linear-gradient(#ffffffee, #f8fbff) padding-box,
               linear-gradient(135deg, rgba(90,150,210,.5), rgba(160,120,220,.3)) border-box;
 }
-body.light .card h2 { color: #33698f; }
+body.light .card h2 { color: var(--border); }
 body.light .card:hover { box-shadow: 0 12px 34px rgba(60,100,160,.18); border-color: rgba(90,150,210,.5); }
 body.light .f-row { background: rgba(0,0,0,.04); }
 body.light .f-row:hover { background: rgba(0,0,0,.07); }
-body.light .f-name { color: #24384c; }
+body.light .f-name { color: var(--border); }
 body.light .f-ico { background: rgba(47,127,209,.12); }
-body.light .icon-btn { background: rgba(0,0,0,.05); color: #33698f; }
+body.light .icon-btn { background: rgba(0,0,0,.05); color: var(--border); }
 body.light .icon-btn:hover { background: rgba(0,0,0,.1); }
-body.light .btn { background: rgba(47,127,209,.14); color: #2a6cb0; }
+body.light .btn { background: rgba(47,127,209,.14); color: var(--primary-hover); }
 body.light .btn.danger { background: rgba(220,80,80,.1); color: #c05050; }
 body.light #drop { border-color: rgba(47,127,209,.5); }
 body.light #drop:hover, body.light #drop.over { background: rgba(47,127,209,.07); }
-body.light #drop .t { color: #33698f; }
+body.light #drop .t { color: var(--border); }
 body.light #drop .s { color: #7d9ab5; }
 body.light .up-item .bar { background: rgba(0,0,0,.1); }
 body.light #msgs { background: rgba(0,0,0,.04); }
-body.light .bubble.other { background: #e7edf5; color: #24384c; }
+body.light .bubble.other { background: #e7edf5; color: var(--border); }
 body.light .bubble.sys { background: rgba(47,127,209,.1); color: #4a7ba6; }
 body.light .bubble.self { color: #fff; }
 body.light .b-meta { color: inherit; opacity: .72; }
-body.light #chat-in { background: rgba(255,255,255,.85); color: #24384c; border-color: rgba(0,0,0,.16); }
+body.light #chat-in { background: rgba(255,255,255,.85); color: var(--border); border-color: rgba(0,0,0,.16); }
 body.light .d-row { border-bottom-color: rgba(0,0,0,.08); }
-body.light .toast { background: rgba(255,255,255,.96); color: #33698f; border-color: #a9cbe8; }
+body.light .toast { background: rgba(255,255,255,.96); color: var(--border); border-color: #a9cbe8; }
 body.light #lock { background: rgba(225,238,250,.94); }
-body.light #lock .t { color: #33698f; }
-body.light #lock input { background: rgba(255,255,255,.9); color: #24384c; }
-body.light .mini-sel { background: rgba(47,127,209,.14); color: #2a6cb0; }
-body.light .mini-sel option { color: #24384c; }
+body.light #lock .t { color: var(--border); }
+body.light #lock input { background: rgba(255,255,255,.9); color: var(--border); }
+body.light .mini-sel { background: rgba(47,127,209,.14); color: var(--primary-hover); }
+body.light .mini-sel option { color: var(--border); }
 #uponly {
   margin: 0 0 14px; padding: 12px 16px; border-radius: 14px;
   background: linear-gradient(135deg, rgba(47,127,209,.30), rgba(77,163,255,.16));
-  border: 1px solid rgba(127,208,255,.45); color: #d6ecff; font-size: 13px; line-height: 1.6;
+  border: 1px solid rgba(var(--primary-rgb),.45); color: var(--text); font-size: 13px; line-height: 1.6;
 }
 /* 临时上传码进入时：只留「上传文件」那张卡（服务端同样只放行上传接口） */
 body.upload-only .qr-card,
@@ -3300,7 +3383,7 @@ body.upload-only .grid > .card:not(:first-child) { display: none; }
 }
 .wrap { position: relative; z-index: 1; }
 h1 {
-  background: linear-gradient(90deg, #7fd0ff, #ffffff, #7fd0ff);
+  background: linear-gradient(90deg, var(--primary), #ffffff, var(--primary));
   background-size: 200% 100%;
   -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
   animation: shine 3.2s linear infinite;
@@ -3314,24 +3397,24 @@ h1 {
 .grid .card:nth-child(3) { animation-delay: .21s; }
 .grid .card:nth-child(4) { animation-delay: .29s; }
 @keyframes cardIn { from { opacity: 0; transform: translateY(16px) scale(.98); } to { opacity: 1; transform: none; } }
-.card:hover { transform: translateY(-3px); box-shadow: 0 12px 34px rgba(0,0,0,.32); border-color: rgba(127,208,255,.38); }
-#drop.over { animation: pulse .55s infinite alternate; border-color: #7fd0ff; }
-@keyframes pulse { from { box-shadow: 0 0 0 0 rgba(127,208,255,.32); } to { box-shadow: 0 0 0 14px rgba(127,208,255,0); } }
+.card:hover { transform: translateY(-3px); box-shadow: 0 12px 34px rgba(0,0,0,.32); border-color: rgba(var(--primary-rgb),.38); }
+#drop.over { animation: pulse .55s infinite alternate; border-color: var(--primary); }
+@keyframes pulse { from { box-shadow: 0 0 0 0 rgba(var(--primary-rgb),.32); } to { box-shadow: 0 0 0 14px rgba(var(--primary-rgb),0); } }
 .up-item .bar i {
-  background: linear-gradient(90deg, #4dd0e1, #7fd0ff, #4dd0e1);
+  background: linear-gradient(90deg, var(--primary), var(--primary), var(--primary));
   background-size: 200% 100%; animation: flow 1.1s linear infinite;
 }
 @keyframes flow { to { background-position: -200% 0; } }
 .qr-wrap { position: relative; border-radius: 10px; overflow: hidden; }
 .qr-wrap::after {
   content: ''; position: absolute; left: 5px; right: 5px; height: 3px; border-radius: 2px;
-  background: linear-gradient(90deg, transparent, #4dd0e1, transparent);
-  box-shadow: 0 0 10px #4dd0e1; animation: scan 2.4s ease-in-out infinite;
+  background: linear-gradient(90deg, transparent, var(--primary), transparent);
+  box-shadow: 0 0 10px var(--primary); animation: scan 2.4s ease-in-out infinite;
 }
 @keyframes scan { 0%, 100% { top: 8px; } 50% { top: calc(100% - 10px); } }
 .f-row { transition: transform .15s, background .15s; }
 .f-row:hover { transform: translateX(4px); background: rgba(255,255,255,.11); }
-.btn:hover, .icon-btn:hover { box-shadow: 0 0 14px rgba(127,208,255,.35); }
+.btn:hover, .icon-btn:hover { box-shadow: 0 0 14px rgba(var(--primary-rgb),.35); }
 .toast { animation: toastIn .32s cubic-bezier(.2,1.4,.4,1) both; }
 @keyframes toastIn { from { transform: translateY(18px) scale(.8); opacity: 0; } to { transform: none; opacity: 1; } }
 #toasts .toast { transition: opacity .3s; }
@@ -3354,8 +3437,8 @@ h1 {
   --z-modal: 400;
   --z-toast: 500;
   /* 光晕 */
-  --glow-cyan: 0 0 0 1px rgba(127, 208, 255, .28), 0 8px 30px -8px rgba(77, 208, 225, .42);
-  --glow-violet: 0 0 0 1px rgba(160, 130, 255, .26), 0 8px 30px -8px rgba(124, 77, 255, .42);
+  --glow-cyan: 0 0 0 1px rgba(var(--primary-rgb), .28), 0 8px 30px -8px rgba(77, 208, 225, .42);
+  --glow-violet: 0 0 0 1px rgba(160, 130, 255, .26), 0 8px 30px -8px rgba(var(--accent-rgb), .42);
 }
 html, body { overflow-x: clip; }   /* 防横向滚动（用 clip 而非 hidden，避免截断键盘/滚动） */
 
@@ -3373,7 +3456,7 @@ html, body { overflow-x: clip; }   /* 防横向滚动（用 clip 而非 hidden�
 }
 .card::before {
   content: ''; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none;
-  background: linear-gradient(135deg, rgba(127,208,255,.4), transparent 42%, transparent 58%, rgba(124,77,255,.32));
+  background: linear-gradient(135deg, rgba(var(--primary-rgb),.4), transparent 42%, transparent 58%, rgba(var(--accent-rgb),.32));
   opacity: 0; transition: opacity var(--dur) var(--ease-out);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor; mask-composite: exclude; padding: 1px;
@@ -3396,14 +3479,14 @@ html, body { overflow-x: clip; }   /* 防横向滚动（用 clip 而非 hidden�
 .btn:hover::after { opacity: .55; }
 .btn:active { transform: scale(.955); }
 .btn:focus-visible, .icon-btn:focus-visible, input:focus-visible, select:focus-visible {
-  outline: 2px solid #7fd0ff; outline-offset: 2px;   /* 即时显示，不做动画 */
+  outline: 2px solid var(--primary); outline-offset: 2px;   /* 即时显示，不做动画 */
 }
 
 /* 上传区：悬停时虚线流动 */
 #drop { position: relative; }
 #drop::after {
   content: ''; position: absolute; inset: -2px; border-radius: 14px; pointer-events: none;
-  background: conic-gradient(from 0deg, transparent, rgba(127,208,255,.55), transparent 32%);
+  background: conic-gradient(from 0deg, transparent, rgba(var(--primary-rgb),.55), transparent 32%);
   opacity: 0; transition: opacity var(--dur) var(--ease-out);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor; mask-composite: exclude; padding: 2px;
@@ -3416,7 +3499,7 @@ html, body { overflow-x: clip; }   /* 防横向滚动（用 clip 而非 hidden�
 .f-row { position: relative; }
 .f-row::before {
   content: ''; position: absolute; left: 0; top: 50%; width: 3px; height: 0;
-  border-radius: 2px; background: linear-gradient(180deg, #4dd0e1, #7fd0ff);
+  border-radius: 2px; background: linear-gradient(180deg, var(--primary), var(--primary));
   transform: translateY(-50%); transition: height var(--dur) var(--ease-out);
 }
 .f-row:hover::before { height: 62%; }
@@ -3453,6 +3536,16 @@ h1 { background-size: 220% 100%; animation-duration: 4s; }
   .f-row:hover .f-ico { transform: none; }
   .chat-row { animation: none; }
 }
+
+/* ── 皮肤选择器（色点是「皮肤样本」，属规范允许的固定色值）── */
+.skins { display: flex; gap: 6px; margin-left: auto; align-items: center; }
+.sk {
+  width: 22px; height: 22px; border-radius: 50%;
+  border: 2px solid var(--border); cursor: pointer;
+  transition: transform var(--dur) var(--ease-spring), box-shadow var(--dur) var(--ease-out);
+}
+.sk:hover { transform: scale(1.15); }
+.sk.on { border-color: var(--text); box-shadow: var(--glow); }
 </style>
 </head>
 <body>
@@ -3476,7 +3569,7 @@ h1 { background-size: 220% 100%; animation-duration: 4s; }
       <div class="sub">局域网 · 免安装 · 设备互通</div>
     </div>
     <div class="pcname" id="pcname">💻 …</div>
-    <button class="btn" id="theme-btn" style="min-width:0;padding:6px 10px" title="切换主题">🌙</button>
+    <div class="skins" id="skins" title="切换皮肤"></div>
   </header>
 
   <div class="qr-card">
@@ -4268,19 +4361,34 @@ $('clip-send').addEventListener('click', async () => {
 /* 打包下载 */
 $('btn-zip').addEventListener('click', () => { location.href = '/api/zip'; });
 
-/* 主题切换 */
-const themeBtn = $('theme-btn');
-function applyTheme(t) {
-  document.body.classList.toggle('light', t === 'light');
-  themeBtn.textContent = t === 'light' ? '🌞' : '🌙';
+/* ── 皮肤系统（UI Skin System v1.0）──
+   6 套皮肤 = 6 个 html[data-skin] 变量块；这里只负责"选哪套"并存进 localStorage。
+   注意：旧的 body.light 机制已停用（浅色由皮肤提供），避免两套机制打架。 */
+const SKIN_LIST = [['qinglan', '青蓝', '#4f8cff'], ['mohei', '夜墨', '#6ea0ff'],
+                   ['songlv', '松绿', '#10b981'], ['kongzi', '空紫', '#8b5cf6'],
+                   ['xiaocheng', '霞橙', '#ef7016'], ['xuanqing', '玄青', '#2dd4bf']];
+function applySkin(id) {
+  document.documentElement.setAttribute('data-skin', id);
+  try { localStorage.setItem('ft-skin', id); } catch (e) {}
+  const m = document.querySelector('meta[name="theme-color"]');
+  if (m) {
+    const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+    if (bg) m.setAttribute('content', bg);
+  }
+  document.querySelectorAll('#skins .sk').forEach(
+    el => el.classList.toggle('on', el.dataset.skin === id));
 }
-let curTheme = localStorage.getItem('ft_theme') || 'dark';
-applyTheme(curTheme);
-themeBtn.addEventListener('click', () => {
-  curTheme = curTheme === 'light' ? 'dark' : 'light';
-  localStorage.setItem('ft_theme', curTheme);
-  applyTheme(curTheme);
-});
+(function initSkins() {
+  const box = document.getElementById('skins');
+  if (!box) return;
+  box.innerHTML = SKIN_LIST.map(([id, name, c]) =>
+    `<div class="sk" data-skin="${id}" title="${name}" style="background:${c}"></div>`).join('');
+  box.querySelectorAll('.sk').forEach(el => el.onclick = () => applySkin(el.dataset.skin));
+  let saved = 'qinglan';
+  try { saved = localStorage.getItem('ft-skin') || 'qinglan'; } catch (e) {}
+  if (!SKIN_LIST.some(s => s[0] === saved)) saved = 'qinglan';
+  applySkin(saved);
+})();
 
 /* Ctrl+V / 粘贴：文件直接上传，文本进消息框 */
 document.addEventListener('paste', e => {
@@ -4368,63 +4476,63 @@ setInterval(refreshMsgs, 2000);
 
 # ================= 管理员后台页面（内置） =================
 ADMIN_HTML = r'''<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-skin="qinglan">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>飞传 · 管理后台</title>
 <link rel="icon" href="/favicon.ico">
-<style>
+<style>/*__SKIN__*/
 * { margin:0; padding:0; box-sizing:border-box; }
 body {
   font-family:"Microsoft YaHei","PingFang SC",sans-serif; min-height:100vh;
-  background:linear-gradient(160deg,#0b1e33 0%,#0f2b46 50%,#0a1828 100%);
-  color:#eaf4ff; padding:18px 16px 48px;
+  background:linear-gradient(160deg,var(--card-2) 0%,var(--bg) 50%,var(--card-2) 100%);
+  color:var(--text); padding:18px 16px 48px;
 }
 .wrap { max-width:1180px; margin:0 auto; }
 header { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:18px; }
 h1 { font-size:22px; letter-spacing:1px;
-     background:linear-gradient(90deg,#7fd0ff,#fff,#7fd0ff);
+     background:linear-gradient(90deg,var(--primary),#fff,var(--primary));
      background-size:200% 100%; -webkit-background-clip:text; background-clip:text;
      -webkit-text-fill-color:transparent; animation:shine 3.2s linear infinite; }
 @keyframes shine { to { background-position:-200% 0; } }
-.tag { background:rgba(127,208,255,.15); border:1px solid rgba(127,208,255,.35);
-       border-radius:999px; padding:4px 12px; font-size:12px; color:#9cc3e4; }
+.tag { background:rgba(var(--primary-rgb),.15); border:1px solid rgba(var(--primary-rgb),.35);
+       border-radius:999px; padding:4px 12px; font-size:12px; color:var(--text-sec); }
 .spacer { margin-left:auto; }
 .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:14px; }
 .card { border:1px solid transparent; border-radius:16px; padding:16px;
   background:linear-gradient(rgba(20,48,78,.75),rgba(16,40,66,.8)) padding-box,
-             linear-gradient(135deg,rgba(127,208,255,.5),rgba(124,77,255,.25) 50%,rgba(127,208,255,.2)) border-box; }
-.card h2 { font-size:15px; color:#bfe0ff; margin-bottom:12px; display:flex; align-items:center; gap:6px; }
+             linear-gradient(135deg,rgba(var(--primary-rgb),.5),rgba(var(--accent-rgb),.25) 50%,rgba(var(--primary-rgb),.2)) border-box; }
+.card h2 { font-size:15px; color:var(--text); margin-bottom:12px; display:flex; align-items:center; gap:6px; }
 .card h2 .spacer { margin-left:auto; }
 .stat { display:flex; gap:10px; flex-wrap:wrap; }
 .stat .item { flex:1 1 90px; background:rgba(255,255,255,.06); border-radius:12px; padding:10px 12px; }
-.stat .k { font-size:11.5px; color:#8fb4d4; }
-.stat .v { font-size:19px; font-weight:800; color:#7fd0ff; margin-top:3px; word-break:break-all; }
+.stat .k { font-size:11.5px; color:var(--text-sec); }
+.stat .v { font-size:19px; font-weight:800; color:var(--primary); margin-top:3px; word-break:break-all; }
 .btn { border:none; font-family:inherit; font-weight:700; font-size:12.5px; cursor:pointer;
-  background:rgba(127,208,255,.18); color:#bfe6ff; border-radius:999px; padding:6px 14px; transition:transform .08s; }
+  background:rgba(var(--primary-rgb),.18); color:var(--text); border-radius:999px; padding:6px 14px; transition:transform .08s; }
 .btn:hover { filter:brightness(1.15); }
 .btn:active { transform:scale(.95); }
-.btn.danger { background:rgba(255,120,120,.2); color:#ffb3b3; }
-.btn.ok { background:linear-gradient(135deg,#2f7fd1,#4da3ff); color:#fff; }
+.btn.danger { background:rgba(255,120,120,.2); color:var(--danger); }
+.btn.ok { background:linear-gradient(135deg,var(--primary),var(--primary-hover)); color:#fff; }
 .btn:disabled { opacity:.45; cursor:not-allowed; }
 input,select { font-family:inherit; font-size:13px; background:rgba(0,0,0,.3); color:#fff;
-  border:1.5px solid rgba(127,208,255,.35); border-radius:10px; padding:8px 11px; outline:none; }
-input:focus,select:focus { border-color:#7fd0ff; }
+  border:1.5px solid rgba(var(--primary-rgb),.35); border-radius:10px; padding:8px 11px; outline:none; }
+input:focus,select:focus { border-color:var(--primary); }
 .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
-.row > label { display:flex; flex-direction:column; gap:4px; font-size:11.5px; color:#8fb4d4; }
+.row > label { display:flex; flex-direction:column; gap:4px; font-size:11.5px; color:var(--text-sec); }
 table { width:100%; border-collapse:collapse; font-size:12.5px; }
-th { text-align:left; color:#8fb4d4; font-weight:600; padding:8px 6px; border-bottom:1px solid rgba(255,255,255,.12); }
+th { text-align:left; color:var(--text-sec); font-weight:600; padding:8px 6px; border-bottom:1px solid rgba(255,255,255,.12); }
 td { padding:8px 6px; border-bottom:1px solid rgba(255,255,255,.07); word-break:break-all; }
-tr:hover td { background:rgba(127,208,255,.06); }
+tr:hover td { background:rgba(var(--primary-rgb),.06); }
 .scroll { max-height:420px; overflow:auto; }
-.empty { text-align:center; color:#8fb4d4; padding:22px 0; font-size:13px; }
+.empty { text-align:center; color:var(--text-sec); padding:22px 0; font-size:13px; }
 .pill { display:inline-block; border-radius:999px; padding:2px 9px; font-size:11px; font-weight:700; }
-.pill.on { background:rgba(126,217,87,.2); color:#9ef07a; }
-.pill.off { background:rgba(255,120,120,.18); color:#ffb3b3; }
+.pill.on { background:rgba(126,217,87,.2); color:var(--success); }
+.pill.off { background:rgba(255,120,120,.18); color:var(--danger); }
 #toasts { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); z-index:60;
   display:flex; flex-direction:column; gap:8px; align-items:center; }
-.toast { background:rgba(12,30,50,.96); border:1px solid rgba(127,208,255,.4); color:#dceeff;
+.toast { background:rgba(12,30,50,.96); border:1px solid rgba(var(--primary-rgb),.4); color:var(--text);
   border-radius:999px; padding:9px 20px; font-size:13.5px; font-weight:700; animation:pop .25s; }
 @keyframes pop { from{transform:scale(.7);opacity:0} to{transform:scale(1);opacity:1} }
 #login { position:fixed; inset:0; background:rgba(8,20,34,.95); backdrop-filter:blur(6px);
@@ -4433,7 +4541,7 @@ tr:hover td { background:rgba(127,208,255,.06); }
 #login .t { font-size:17px; margin-bottom:16px; }
 #login input { width:220px; text-align:center; font-size:15px; }
 .hidden { display:none !important; }
-.mono { font-family:Consolas,Menlo,monospace; font-size:11.5px; color:#9cc3e4; }
+.mono { font-family:Consolas,Menlo,monospace; font-size:11.5px; color:var(--text-sec); }
 
 /* ================= v2.4 视觉增强层（追加式，不改动上方既有规则） ================= */
 :root {
@@ -4441,7 +4549,7 @@ tr:hover td { background:rgba(127,208,255,.06); }
   --ease-spring: cubic-bezier(.34, 1.32, .64, 1);
   --dur-fast: .16s;
   --dur: .28s;
-  --glow-cyan: 0 0 0 1px rgba(127,208,255,.28), 0 8px 30px -8px rgba(77,208,225,.42);
+  --glow-cyan: 0 0 0 1px rgba(var(--primary-rgb),.28), 0 8px 30px -8px rgba(77,208,225,.42);
 }
 html, body { overflow-x: clip; }
 
@@ -4460,7 +4568,7 @@ html, body { overflow-x: clip; }
 .grid > .card:nth-child(4) { animation-delay: .22s; }
 .card::before {
   content:''; position:absolute; inset:-1px; border-radius:inherit; pointer-events:none;
-  background:linear-gradient(135deg, rgba(127,208,255,.42), transparent 45%, transparent 55%, rgba(124,77,255,.34));
+  background:linear-gradient(135deg, rgba(var(--primary-rgb),.42), transparent 45%, transparent 55%, rgba(var(--accent-rgb),.34));
   opacity:0; transition:opacity var(--dur) var(--ease-out);
   -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite:xor; mask-composite:exclude; padding:1px;
@@ -4470,7 +4578,7 @@ html, body { overflow-x: clip; }
 
 /* 统计块：数值呼吸 + 悬浮上浮 */
 .stat .item { transition: transform var(--dur) var(--ease-out), background var(--dur) var(--ease-out); }
-.stat .item:hover { transform: translateY(-3px); background: rgba(127,208,255,.12); }
+.stat .item:hover { transform: translateY(-3px); background: rgba(var(--primary-rgb),.12); }
 .stat .v { animation: numIn .45s var(--ease-spring) both; }
 @keyframes numIn { from { opacity: 0; transform: translateY(6px) scale(.94); } to { opacity: 1; transform: none; } }
 
@@ -4489,12 +4597,12 @@ html, body { overflow-x: clip; }
 .btn:hover::after { opacity:.5; }
 .btn:active { transform: scale(.96); }
 .btn:focus-visible, input:focus-visible, select:focus-visible {
-  outline:2px solid #7fd0ff; outline-offset:2px;
+  outline:2px solid var(--primary); outline-offset:2px;
 }
 
 /* 表格行：高亮滑入 */
 table tbody tr { transition: background var(--dur-fast) var(--ease-out); }
-table tbody tr:hover td { background: rgba(127,208,255,.09); }
+table tbody tr:hover td { background: rgba(var(--primary-rgb),.09); }
 
 /* 状态徽章：在线呼吸 */
 .pill.on { animation: pillBreathe 2.4s var(--ease-in-out) infinite; }
@@ -4506,8 +4614,8 @@ table tbody tr:hover td { background: rgba(127,208,255,.09); }
 
 /* 进度/日志区滚动条美化 */
 .scroll::-webkit-scrollbar { width:8px; height:8px; }
-.scroll::-webkit-scrollbar-thumb { background:rgba(127,208,255,.28); border-radius:4px; }
-.scroll::-webkit-scrollbar-thumb:hover { background:rgba(127,208,255,.45); }
+.scroll::-webkit-scrollbar-thumb { background:rgba(var(--primary-rgb),.28); border-radius:4px; }
+.scroll::-webkit-scrollbar-thumb:hover { background:rgba(var(--primary-rgb),.45); }
 .scroll::-webkit-scrollbar-track { background:transparent; }
 
 /* 空状态呼吸 */
@@ -5012,6 +5120,10 @@ setInterval(() => {
 </body>
 </html>'''
 
+# 把 6 套皮肤变量块注入两套页面（共用同一份 SKIN_CSS，只维护一处）
+UI_HTML = UI_HTML.replace("/*__SKIN__*/", SKIN_CSS)
+ADMIN_HTML = ADMIN_HTML.replace("/*__SKIN__*/", SKIN_CSS)
+
 
 # ================= 启动 =================
 def run_gui(httpd):
@@ -5162,27 +5274,29 @@ def run_gui(httpd):
     qr_box = tk.Canvas(qr_cv, width=176, height=176, bg="white", highlightthickness=0)
     qr_cv.create_window(CW - 106, 112, window=qr_box)
 
-    def draw_qr(text):
-        """重绘二维码（控件必须与二维码背景同色，否则透底色导致扫描失败）"""
-        qr_box.configure(bg="white")
-        qr_box.delete("all")
+    def draw_qr(text, target=None, side=176):
+        """重绘二维码（控件必须与二维码背景同色，否则透底色导致扫描失败）。
+
+        target / side：可画到任意白底 Canvas（穿透页的公网码也复用它），默认画主连接卡那张。"""
+        cv = target or qr_box
+        cv.configure(bg="white")
+        cv.delete("all")
         try:
             m = qr_matrix(text)
         except Exception:
             m = None
         if m:
             n = len(m)
-            scale = (176 - 20) // n
-            off = (176 - n * scale) // 2
+            scale = (side - 20) // n
+            off = (side - n * scale) // 2
             for yy in range(n):
                 for xx in range(n):
                     if m[yy][xx]:
-                        qr_box.create_rectangle(off + xx * scale, off + yy * scale,
-                                                off + (xx + 1) * scale, off + (yy + 1) * scale,
-                                                fill="#000", width=0)
+                        cv.create_rectangle(off + xx * scale, off + yy * scale,
+                                            off + (xx + 1) * scale, off + (yy + 1) * scale,
+                                            fill="#000", width=0)
         else:
-            qr_box.create_text(88, 88, text="二维码生成失败\n请手动输入网址", fill="#555",
-                               font=(FONT, 11))
+            cv.create_text(side // 2, side // 2, text="二维码生成失败", fill="#555", font=(FONT, 10))
     draw_qr(primary)
     scan_line = qr_cv.create_line(CW - 190, 24, CW - 22, 24, fill="#4dd0e1", width=2)
     def scan_anim():
@@ -5321,29 +5435,52 @@ def run_gui(httpd):
     dev_cv.create_text(CW - 24, 258, text="← 回车添加", font=(FONT, 9), fill=DIM, anchor="e")
 
     # ---------- ③ 穿透标签页（frp） ----------
-    # 2026-10-09 重做（用户反馈"这一栏是空的，我不知道怎么填"）：
-    #   ① 启动时从 frp/frpc.toml 读出已有配置回填；
-    #   ② 每个字段下面直接用灰字写清"该填什么"；
-    #   ③ 顶部一句话说明"你现在这套穿透是怎么来的"。
-    frp_cv = make_card(470, pady=(10, 0), parent=pages["frp"])
+    # 2026-10-09 重做（用户反馈"这一栏是空的，我不知道怎么填"）：自动回填 + 逐字段说明。
+    # 2026-10-17 再加：右侧 **公网地址二维码**（外地的人扫码直接访问，用户需求）。
+    frp_cv = make_card(500, pady=(10, 0), parent=pages["frp"])
     card_title(frp_cv, "🌐 内网穿透（frp）", y=28)
     frp_state_txt = frp_cv.create_text(CW - 24, 28, text="未安装", font=(FONT, 10, "bold"),
                                        fill=DIM, anchor="e")
 
     _fc = frp_read_conf()
     _srv, _rport = _fc.get("server", ""), _fc.get("remotePort", "")
-    frp_cv.create_text(24, 56, text="现在是什么情况", font=(FONT, 10, "bold"), fill=ACCENT, anchor="w")
-    if _srv and _rport:
-        _now = (f"本机 frpc.toml 记录的穿透目标：{_srv}   →   公网端口 {_rport}\n"
-                f"对应的公网地址：http://{_srv}:{_rport}/")
-    else:
-        _now = "本机还没有 frp 配置记录（frp/frpc.toml 不存在或为空）。"
-    frp_cv.create_text(24, 80, text=_now, font=(FONT, 9), fill=FG, anchor="nw", justify="left",
-                       width=CW - 60)
-    frp_cv.create_text(24, 122, text="若穿透由外部工具（如 FRP Manager 服务）提供，下面的启停按钮**不用点** ——\n"
-                                     "只要把域名填到「设备」页的白名单即可。想改由飞传自己启停，再填下面参数。",
-                       font=(FONT, 8), fill=DIM, anchor="nw", justify="left", width=CW - 60)
-    frp_cv.create_text(24, 168, text="参数（已自动载入 frpc.toml 里的值，可直接改）", font=(FONT, 10, "bold"),
+
+    def _pub_url(with_key=True):
+        """公网访问地址（穿透服务器 + 远程端口）。with_key=True 时带上万能访问密钥。"""
+        if not (_srv and _rport):
+            return ""
+        u = "http://%s:%s/" % (_srv, _rport)
+        return (u + "?key=" + ACCESS_KEY) if with_key else u
+
+    frp_cv.create_text(24, 56, text="公网地址", font=(FONT, 10, "bold"), fill=ACCENT, anchor="w")
+    _pub_plain = _pub_url(False)
+    pub_txt = frp_cv.create_text(24, 82, text=(_pub_plain or "还没配置穿透"),
+                                 font=("Consolas", 13, "bold"), fill=ACCENT, anchor="w")
+    frp_cv.create_text(24, 106, text="↑ 点地址复制（对方打开后需输连接码）", font=(FONT, 8),
+                       fill=DIM, anchor="w")
+    pub_key_txt = frp_cv.create_text(24, 128, text="", font=("Consolas", 8), fill="#6f9cc0",
+                                     anchor="w", width=366)
+    frp_cv.create_text(24, 150, text="下面这条带 key 的地址：扫右侧二维码可直接进入（含访问密钥，慎分享）",
+                       font=(FONT, 8), fill=DIM, anchor="w", width=366)
+
+    # 公网二维码（右侧，不与左栏文字重叠：左栏硬边界 x ≤ 396）
+    pub_qr = tk.Canvas(frp_cv, width=168, height=168, bg="white", highlightthickness=0)
+    frp_cv.create_window(CW - 106, 108, window=pub_qr)
+    frp_cv.create_text(CW - 106, 202, text="扫码访问公网地址", font=(FONT, 8), fill=DIM)
+
+    def _paint_pub_qr():
+        u = _pub_url(True)
+        if u:
+            draw_qr(u, target=pub_qr, side=168)
+            frp_cv.itemconfig(pub_key_txt, text=u)
+        else:
+            pub_qr.configure(bg=CARD_FILL)
+            pub_qr.delete("all")
+            pub_qr.create_text(84, 84, text="未配置穿透", fill=DIM, font=(FONT, 9))
+            frp_cv.itemconfig(pub_key_txt, text="")
+    _paint_pub_qr()
+
+    frp_cv.create_text(24, 180, text="参数（已自动载入 frpc.toml 里的值，可直接改）", font=(FONT, 10, "bold"),
                        fill=ACCENT, anchor="w")
 
     def frp_field(x, y, w, label, default="", hint=""):
@@ -5358,18 +5495,36 @@ def run_gui(httpd):
             frp_cv.create_text(x, y + 44, text=hint, font=(FONT, 8), fill=DIM, anchor="w")
         return e
 
-    frp_server = frp_field(24, 192, 260, "服务器地址", _fc.get("server", ""),
-                           "frps 的域名或 IP（面板给的）")
-    frp_port = frp_field(300, 192, 140, "服务端口", _fc.get("port", "") or "7000",
-                         "frps 端口（本机 1210）")
-    frp_user = frp_field(24, 270, 260, "用户标识", _fc.get("user", ""),
-                         "面板型填面板给的 user，标准 frps 留空")
-    frp_token = frp_field(300, 270, 140, "Token", _fc.get("token", ""),
-                          "标准 frps 填 token")
-    frp_pname = frp_field(24, 348, 260, "隧道名", _fc.get("proxyName", ""),
-                          "面板型必填，须与面板里注册的一致")
-    frp_rport = frp_field(300, 348, 140, "远程端口", _fc.get("remotePort", "") or "18765",
-                          "公网访问用的端口")
+    frp_server = frp_field(24, 204, 200, "服务器地址", _fc.get("server", ""), "面板给的域名/IP")
+    frp_port = frp_field(240, 204, 130, "服务端口", _fc.get("port", "") or "7000", "本机 1210")
+    frp_user = frp_field(24, 282, 200, "用户标识", _fc.get("user", ""), "面板型填")
+    frp_token = frp_field(240, 282, 130, "Token", _fc.get("token", ""), "标准 frps 用")
+    frp_pname = frp_field(24, 360, 200, "隧道名", _fc.get("proxyName", ""), "面板里的隧道名")
+    frp_rport = frp_field(240, 360, 130, "远程端口", _fc.get("remotePort", "") or "18765", "公网端口")
+
+    # 公网地址：点一下复制；改了服务器/远程端口后二维码与地址实时跟着变
+    def copy_pub(e=None):
+        u = _pub_url(False)
+        if not u:
+            toast_var.set("还没配置穿透地址")
+            root.after(2000, lambda: toast_var.set(""))
+            return
+        root.clipboard_clear()
+        root.clipboard_append(u)
+        toast_var.set("📋 公网地址已复制：" + u)
+        root.after(2500, lambda: toast_var.set(""))
+    frp_cv.tag_bind(pub_txt, "<Button-1>", copy_pub)
+    frp_cv.tag_bind(pub_txt, "<Enter>", lambda e: frp_cv.config(cursor="hand2"))
+    frp_cv.tag_bind(pub_txt, "<Leave>", lambda e: frp_cv.config(cursor=""))
+
+    def _refresh_pub_addr(event=None):
+        nonlocal _srv, _rport
+        _srv = frp_server.get().strip() or _srv
+        _rport = frp_rport.get().strip() or _rport
+        frp_cv.itemconfig(pub_txt, text=(_pub_url(False) or "还没配置穿透"))
+        _paint_pub_qr()
+    frp_server.bind("<KeyRelease>", _refresh_pub_addr)
+    frp_rport.bind("<KeyRelease>", _refresh_pub_addr)
 
     def frp_status_refresh():
         st = frp_state()
@@ -5421,16 +5576,16 @@ def run_gui(httpd):
         frp_status_refresh()
 
     frp_sbtn = tk.Canvas(frp_cv, width=118, height=32, bg=CARD, highlightthickness=0)
-    frp_cv.create_window(24, 420, window=frp_sbtn, anchor="nw")
+    frp_cv.create_window(24, 436, window=frp_sbtn, anchor="nw")
     round_rect(frp_sbtn, 2, 2, 116, 30, r=15, fill="#2a7a4a")
     frp_sbtn.create_text(59, 16, text="▶ 启动穿透", font=(FONT, 10, "bold"), fill="#fff")
     frp_sbtn.bind("<Button-1>", gui_frp_start)
     frp_tbtn = tk.Canvas(frp_cv, width=100, height=32, bg=CARD, highlightthickness=0)
-    frp_cv.create_window(154, 420, window=frp_tbtn, anchor="nw")
+    frp_cv.create_window(154, 436, window=frp_tbtn, anchor="nw")
     round_rect(frp_tbtn, 2, 2, 98, 30, r=15, fill="#8a2a3a")
     frp_tbtn.create_text(50, 16, text="⏹ 停止", font=(FONT, 10, "bold"), fill="#fff")
     frp_tbtn.bind("<Button-1>", gui_frp_stop)
-    frp_cv.create_text(268, 436, text="首次启动会自动下载 frpc.exe（约 14 MB）", font=(FONT, 8),
+    frp_cv.create_text(268, 452, text="首次启动会自动下载 frpc.exe（约 14 MB）", font=(FONT, 8),
                        fill=DIM, anchor="w")
 
     # ---------- ④ 动态标签页 ----------
