@@ -113,18 +113,60 @@ def raw_http(src_ip, dst_ip, port, method, path, body=None, headers=None, host=N
 
 
 # ---------- 准备干净环境 ----------
+# 2026-10-17 加固：此前准备阶段在 try 之外、且用 shutil.move + rmtree，
+#   · 一旦 move 抛异常（如 feichuan_data/app.lock 被占用）→ 脚本直接退出，
+#     已经改名的「共享文件夹」再也不会被恢复（真实事故：用户共享目录一夜消失）；
+#   · shutil.move 的目标已存在时会把源目录塞进目标内部（套娃），进一步恶化。
+# 现在改为：准备阶段也走 try，且"只改名不删除"、恢复函数可重复调用。
 share = os.path.join(PROJ, "共享文件夹")
 data_dir = os.path.join(PROJ, "feichuan_data")
 bak_share, bak_data = share + ".regbak", data_dir + ".regbak"
-for b in (bak_share, bak_data):
-    if os.path.isdir(b):
-        shutil.rmtree(b, ignore_errors=True)
-if os.path.isdir(share):
-    shutil.move(share, bak_share)
-if os.path.isdir(data_dir):
-    shutil.move(data_dir, bak_data)
-os.makedirs(share, exist_ok=True)
-os.makedirs(data_dir, exist_ok=True)
+_stamp = time.strftime("%H%M%S")
+
+
+def _set_aside(path, bak):
+    """把真实目录改名为 .regbak 留底（不删除；遇到上次残留则再套时间戳，绝不覆盖）"""
+    if not os.path.isdir(path):
+        return False
+    if os.path.isdir(bak):
+        stale = bak + "-stale-" + _stamp
+        os.rename(bak, stale)
+        print(f"  ⚠ 发现上次残留 {os.path.basename(bak)}，已改为 {os.path.basename(stale)}")
+    os.rename(path, bak)
+    return True
+
+
+def _restore(bak, path):
+    """还原真实目录：目标若已存在就先改名留底，再改名回来（不用 move/rmtree，避免套娃与占用失败）"""
+    if not os.path.isdir(bak):
+        return False
+    if os.path.isdir(path):
+        trapped = path + ".test-" + _stamp
+        try:
+            os.rename(path, trapped)
+            print(f"  （测试数据留底：{os.path.basename(trapped)}）")
+        except OSError as e:
+            print(f"  ⚠ 无法腾出 {os.path.basename(path)}（{e}），恢复中止，请手工处理")
+            return False
+    try:
+        os.rename(bak, path)
+        return True
+    except OSError as e:
+        print(f"  ⚠ 恢复 {os.path.basename(path)} 失败：{e}")
+        return False
+
+
+try:
+    _set_aside(share, bak_share)
+    _set_aside(data_dir, bak_data)
+    os.makedirs(share, exist_ok=True)
+    os.makedirs(data_dir, exist_ok=True)
+except Exception as _e:
+    print(f"  ❌ 准备测试环境失败：{_e}")
+    print("  → 立即尝试恢复真实目录…")
+    _restore(bak_share, share)
+    _restore(bak_data, data_dir)
+    sys.exit(1)
 
 proc = None
 logf = None
@@ -485,15 +527,15 @@ finally:
         print("  服务已停止")
     if logf:
         logf.close()
-    # 恢复原始目录
-    shutil.rmtree(share, ignore_errors=True)
-    shutil.rmtree(data_dir, ignore_errors=True)
-    if os.path.isdir(bak_share):
-        shutil.move(bak_share, share)
+    # 恢复原始目录（用 _restore：改名而非 move/rmtree，可重复调用、不会套娃）
+    if _restore(bak_share, share):
         print("  共享文件夹已恢复")
-    if os.path.isdir(bak_data):
-        shutil.move(bak_data, data_dir)
+    else:
+        print("  ⚠ 共享文件夹未恢复（.regbak 可能不存在，或目标被占用）")
+    if _restore(bak_data, data_dir):
         print("  feichuan_data 已恢复")
+    else:
+        print("  ⚠ feichuan_data 未恢复（.regbak 可能不存在，或目标被占用）")
     p = os.path.join(PROJ, "_reg.log")
     if os.path.exists(p):
         os.remove(p)
