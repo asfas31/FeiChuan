@@ -4968,7 +4968,18 @@ def run_gui(httpd):
     root.geometry(f"{win_w}x{win_h}+{pos_x}+30")
     root.minsize(W, 560)          # 不允许拖得比内容窄（否则右侧会被裁掉）
     root.resizable(False, True)   # 只允许上下调整高度
-    root.attributes("-topmost", True)   # 置顶，避免被其他窗口挡住
+    root.attributes("-topmost", False)  # 默认不置顶（2026-11-01 改：原为 True 会盖住其他窗口）
+    _tops = {"on": False, "cv": None}
+
+    def toggle_top():
+        """📌 置顶开关：点一下置顶、再点取消；置顶时按钮高亮。"""
+        _tops["on"] = not _tops["on"]
+        root.attributes("-topmost", _tops["on"])
+        cv = _tops["cv"]
+        if cv is not None:
+            on = _tops["on"]
+            cv.itemconfig("tp_bg", fill="#2a7a4a" if on else "#3a3a4a")
+            cv.itemconfig("tp_txt", text="📌 已置顶" if on else "📌 置顶")
 
     CW = W - 24   # 内容区宽度
 
@@ -5504,6 +5515,25 @@ def run_gui(httpd):
         cv.tag_bind(r, "<Leave>", on_leave)
         cv.tag_bind(tid, "<Leave>", on_leave)
     # 头部右侧两个按钮 + 连接卡里的换码按钮（原来的底部条已撤掉）
+    # 📌 置顶按钮（2026-11-01 新增）：默认不置顶，点它切到置顶/取消
+    _tp = tk.Canvas(head, width=90, height=34, bg=CARD, highlightthickness=0)
+    head.create_window(W - 388, 17, window=_tp, anchor="nw")
+    _tp_r = round_rect(_tp, 2, 2, 88, 30, r=14, fill="#3a3a4a", width=0)
+    _tp.itemconfig(_tp_r, tags=("tp_bg",))
+    _tp.create_text(45, 17, text="📌 置顶", font=("Microsoft YaHei", 9, "bold"), fill="#fff", tags=("tp_txt",))
+    _tops["cv"] = _tp
+    def _tp_on_click(e):
+        toggle_top()
+    def _tp_on_enter(e):
+        _tp.itemconfig("tp_bg", outline=ACCENT, width=2)
+    def _tp_on_leave(e):
+        _tp.itemconfig("tp_bg", outline="", width=0)
+    _tp.tag_bind("tp_bg", "<Button-1>", _tp_on_click)
+    _tp.tag_bind("tp_txt", "<Button-1>", _tp_on_click)
+    _tp.tag_bind("tp_bg", "<Enter>", _tp_on_enter)
+    _tp.tag_bind("tp_txt", "<Enter>", _tp_on_enter)
+    _tp.tag_bind("tp_bg", "<Leave>", _tp_on_leave)
+    _tp.tag_bind("tp_txt", "<Leave>", _tp_on_leave)
     draw_btn(head, W - 190, 17, 96, 34, "📂 共享目录", "#2a5a8a", open_folder)
     draw_btn(head, W - 86, 17, 72, 34, "❌ 退出", "#8a2a3a", root.destroy)
     draw_btn(qr_cv, 140, 176, 100, 30, "🔄 换随机码", "#4a3a7a", roll_random_pin)
