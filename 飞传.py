@@ -5072,6 +5072,8 @@ def run_gui(httpd):
     qr_cv.create_text(168, 28, text="同一 WiFi 内免密钥", font=(FONT, 9), fill=DIM, anchor="w")
     url_txt = qr_cv.create_text(24, 58, text=primary, font=("Consolas", 14, "bold"), fill=ACCENT, anchor="w")
     qr_cv.create_text(24, 82, text="↑ 点地址即复制", font=(FONT, 8), fill=DIM, anchor="w")
+    open_txt = qr_cv.create_text(300, 82, text="🌐 浏览器打开", font=(FONT, 8, "bold"),
+                                 fill="#6fb3ff", anchor="w")
     key_txt = qr_cv.create_text(24, 104, text="", font=("Consolas", 8), fill="#6f9cc0", anchor="w")
     qr_cv.create_text(24, 124, text="（带 key 的地址用于分享给公网 / 外地的人）", font=(FONT, 8), fill=DIM, anchor="w")
     pin_line = qr_cv.create_text(24, 154, text="", font=(FONT, 10, "bold"), fill="#ffd93d",
@@ -5119,6 +5121,12 @@ def run_gui(httpd):
         qr_cv.itemconfig(url_txt, text="已复制 ✅ " + p)
         root.after(1200, lambda: qr_cv.itemconfig(url_txt, text=cur_primary()))
 
+    def open_url():
+        """🌐 用默认浏览器打开当前局域网地址。"""
+        webbrowser.open(cur_primary())
+        qr_cv.itemconfig(url_txt, text="🌐 已打开浏览器")
+        root.after(1200, lambda: qr_cv.itemconfig(url_txt, text=cur_primary()))
+
     def copy_keyed():
         k = cur_keyed()
         if not k:
@@ -5131,6 +5139,9 @@ def run_gui(httpd):
     qr_cv.tag_bind(url_txt, "<Button-1>", lambda e: copy_url())
     qr_cv.tag_bind(url_txt, "<Enter>", lambda e: qr_cv.config(cursor="hand2"))
     qr_cv.tag_bind(url_txt, "<Leave>", lambda e: qr_cv.config(cursor=""))
+    qr_cv.tag_bind(open_txt, "<Button-1>", lambda e: open_url())
+    qr_cv.tag_bind(open_txt, "<Enter>", lambda e: qr_cv.config(cursor="hand2"))
+    qr_cv.tag_bind(open_txt, "<Leave>", lambda e: qr_cv.config(cursor=""))
     qr_cv.tag_bind(key_txt, "<Button-1>", lambda e: copy_keyed())
     qr_cv.tag_bind(key_txt, "<Enter>", lambda e: qr_cv.config(cursor="hand2"))
     qr_cv.tag_bind(key_txt, "<Leave>", lambda e: qr_cv.config(cursor=""))
