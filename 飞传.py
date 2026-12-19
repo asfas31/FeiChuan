@@ -5414,94 +5414,79 @@ def run_gui(httpd):
     frp_cv.create_text(268, 452, text="首次启动会自动下载 frpc.exe（约 14 MB）", font=(FONT, 8),
                        fill=DIM, anchor="w")
 
-    # ===== 穿透按钮动态动画（2026-12-19 新增）=====
-    # 启动/停止耗时操作期间：按钮文字切换 + 右侧旋转加载圈 + 描边呼吸脉冲，
-    # 右上角穿透状态文字同步做呼吸闪烁。操作结束（成功/失败）后全部恢复。
+    # ===== 穿透按钮动态动画（2026-12-19 优化：进度填充式）=====
+    # 启动/停止耗时操作期间：按钮文字切换 + 内嵌进度填充条（从左到右循环推进）
+    # + 底色柔和呼吸（lerp 插值），右上角状态文字显示处理中（固定柔和色，不闪烁）。
+    # 操作结束（成功/失败）后全部恢复。
     _frp_busy_state = [None]      # None / "start" / "stop"，None = 无操作进行中
-    _spin_base = [0]              # 旋转圈基准角度（全局，两按钮共用同一基准）
-    _spin_cv = {}                 # pulse_tag -> canvas（供停止动画清理）
-    _spin_job = {}                # "spin_xxx" -> after id
-    _pulse_job = {}               # pulse_tag -> after id
-    _status_pulse = [0]           # 状态文字闪烁计数
-    _status_job = [None]          # 状态文字动画 after id
+    _prog_x = [0]                 # 进度条填充位置（左→右循环）
+    _prog_cv = {}                 # pulse_tag -> canvas（供停止清理）
+    _prog_job = {}                # 进度条 after id
+    _breathe = [0.0]              # 呼吸相位
+    _breathe_job = [None]         # 呼吸动画 after id（全局一个，两按钮共用）
 
-    def _spin_anim(cv, tag, cx, cy, r=5.5, color="#bfe9ff", speed=28):
-        """旋转加载圈：12 段圆弧，每帧整体转一格（经典 spinner）。"""
+    def _prog_anim(cv, tag, btn_w, fill):
+        """按钮内进度填充条：从左到右循环推进，像加载进度。"""
         cv.delete(tag)
-        n, step = 12, 30
-        for i in range(n):
-            a0 = (_spin_base[0] + i * step) % 360
-            a1 = a0 + step * 0.75          # 每段留 25% 间隙，形成旋转感
-            cv.create_arc(cx - r, cy - r, cx + r, cy + r, start=a0, extent=a1 - a0,
-                          style="arc", width=2.5, outline=color, tags=(tag,))
-        _spin_base[0] = (_spin_base[0] + step) % 360
-        _spin_job[tag] = root.after(speed, _spin_anim, cv, tag, cx, cy, r, color, speed)
+        _prog_x[0] += 14
+        if _prog_x[0] > btn_w - 10:
+            _prog_x[0] = 6
+        # 上下留 6px，避免直角顶到圆角外（视觉上是内嵌进度条）
+        cv.create_rectangle(6, 7, _prog_x[0], 25, fill=fill, tags=(tag,))
+        _prog_job[tag] = root.after(24, _prog_anim, cv, tag, btn_w, fill)
 
-    def _spin_off(tag):
-        jid = _spin_job.pop(tag, None)
+    def _prog_off(tag):
+        jid = _prog_job.pop(tag, None)
         if jid:
             root.after_cancel(jid)
-        cv = _spin_cv.pop(tag, None)
+        cv = _prog_cv.pop(tag, None)
         if cv is not None:
             cv.delete(tag)
 
-    def _pulse_anim(cv, tag, wid):
-        """描边呼吸：width 在 0/2 之间交替（按钮外圈脉冲）。"""
-        cv.itemconfig(tag, outline="#7fd6ff", width=wid)
-        _pulse_job[tag] = root.after(240, _pulse_anim, cv, tag, 2 if wid == 0 else 0)
+    def _breathe_anim():
+        """按钮底色柔和呼吸：lerp 插值 正常色↔亮色，慢节奏，自然不刺眼。"""
+        if _frp_busy_state[0] is None:
+            _breathe_job[0] = None
+            return
+        _breathe[0] = (_breathe[0] + 0.05) % (2 * math.pi)
+        t = (1 - math.cos(_breathe[0])) / 2          # 0→1→0 平滑
+        for tag, (c1, c2) in {"s": ("#2a7a4a", "#3a9a6a"),
+                              "t": ("#8a2a3a", "#aa4a5a")}.items():
+            cv = _prog_cv.get(tag)
+            if cv is not None:
+                cv.itemconfig(tag, fill=lerp(c1, c2, t))
+        _breathe_job[0] = root.after(40, _breathe_anim)
 
-    def _pulse_off(tag):
-        jid = _pulse_job.pop(tag, None)
-        if jid:
-            root.after_cancel(jid)
-        cv = _spin_cv.get(tag)
-        if cv is not None:
-            cv.itemconfig(tag, outline="", width=0)
-
-    def _btn_on(btn, txt_id, cx, cy, pulse_tag, label, fill):
-        """按钮进入处理态：文字切换、底色、旋转圈 + 描边脉冲。"""
+    def _btn_on(btn, txt_id, pulse_tag, label, prog_fill):
+        """按钮进入处理态：文字切换、进度填充条、底色呼吸。"""
         btn.itemconfig(txt_id, text=label)
-        btn.itemconfig(pulse_tag, fill=fill)
-        _spin_cv[pulse_tag] = btn
-        _spin_anim(btn, "spin_" + pulse_tag, cx, cy)
-        _pulse_anim(btn, pulse_tag, 2)
+        _prog_cv[pulse_tag] = btn
+        _prog_anim(btn, "prog_" + pulse_tag, btn.winfo_reqwidth(), prog_fill)
+        _breathe_anim()
 
     def _btn_off(btn, txt_id, pulse_tag, label, fill):
-        """按钮恢复常态：文字、底色复原，停止动画。"""
+        """按钮恢复常态：文字、底色复原，停进度条与呼吸。"""
         btn.itemconfig(txt_id, text=label)
         btn.itemconfig(pulse_tag, fill=fill)
-        _spin_off("spin_" + pulse_tag)
-        _pulse_off(pulse_tag)
-
-    def _frp_status_anim():
-        s = _frp_busy_state[0]
-        if not s:
-            _status_job[0] = None
-            return
-        on = _status_pulse[0] % 2 == 0
-        frp_cv.itemconfig(frp_state_txt, text=("⏳ 穿透启动中…" if s == "start" else "⏹ 穿透停止中…"),
-                          fill=("#ffd93d" if on else "#8a6a20"))
-        _status_pulse[0] += 1
-        _status_job[0] = root.after(430, _frp_status_anim)
+        _prog_off("prog_" + pulse_tag)
+        _breathe_anim()          # state 已为 None，内部会停掉呼吸
 
     def _frp_busy(state):
         """统一设置穿透处理态：操作期间开启动画，结束后恢复并刷新真实状态。"""
         _frp_busy_state[0] = state
         if state is None:
-            if _status_job[0]:
-                root.after_cancel(_status_job[0])
-                _status_job[0] = None
+            if _breathe_job[0]:
+                root.after_cancel(_breathe_job[0])
+                _breathe_job[0] = None
             _btn_off(frp_sbtn, frp_stxt, "pulse_s", "▶ 启动穿透", "#2a7a4a")
             _btn_off(frp_tbtn, frp_ttxt, "pulse_t", "⏹ 停止", "#8a2a3a")
             frp_status_refresh()
         elif state == "start":
-            _status_pulse[0] = 0
-            _status_job[0] = root.after(150, _frp_status_anim)
-            _btn_on(frp_sbtn, frp_stxt, 92, 15, "pulse_s", "⏳ 启动中…", "#3a6a4a")
+            frp_cv.itemconfig(frp_state_txt, text="⏳ 穿透启动中…", fill="#ffd93d")
+            _btn_on(frp_sbtn, frp_stxt, "pulse_s", "启动中…", "#9fe8b8")
         else:
-            _status_pulse[0] = 0
-            _status_job[0] = root.after(150, _frp_status_anim)
-            _btn_on(frp_tbtn, frp_ttxt, 74, 15, "pulse_t", "⏹ 停止中…", "#6a2a3a")
+            frp_cv.itemconfig(frp_state_txt, text="⏹ 穿透停止中…", fill="#ffd93d")
+            _btn_on(frp_tbtn, frp_ttxt, "pulse_t", "停止中…", "#f0a8a8")
 
     # ---------- ④ 动态标签页 ----------
     log_cv = make_card(430, pady=(10, 0), parent=pages["log"])
