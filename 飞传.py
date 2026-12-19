@@ -5352,59 +5352,156 @@ def run_gui(httpd):
         frp_cv.itemconfig(frp_state_txt, text=txt, fill=("#7ed957" if st["running"] else DIM))
 
     def gui_frp_start(e=None):
-        sv = frp_server.get().strip()
-        if not sv:
-            toast_var.set("请先填穿透服务器地址（如 frp.example.com）")
-            return
-        # 2026-10-09 修复：这里此前**不校验就写进信任域名白名单并落盘**（服务端那条路径有
-        # host_valid，GUI 这条漏了）—— 填错会永久留在 settings.json，重启后仍参与 Host 判断
-        if not host_valid(sv):
-            toast_var.set("服务器地址不合法（只允许字母、数字、点、横线）")
-            return
-        if not frp_installed():
-            toast_var.set("正在下载 frp 组件…")
-            root.update_idletasks()      # update() 会在按钮回调里重入事件循环
-            ok, msg = frp_download()
-            if not ok:
-                toast_var.set(msg)
-                return
+        _frp_busy("start")
+        root.update_idletasks()   # 先把按钮动画刷出来，再进入阻塞的启动流程
         try:
-            rp = int(frp_rport.get() or 18765)
-            pt = int(frp_port.get() or 7000)
-        except ValueError:
-            toast_var.set("端口必须是数字")
-            return
-        if not (1 <= rp <= 65535) or not (1 <= pt <= 65535):
-            toast_var.set("端口需在 1-65535 之间")
-            return
-        ok, msg = frp_start(sv, pt, frp_token.get().strip(), rp,
-                            user=frp_user.get().strip(),
-                            proxy_name=frp_pname.get().strip())
-        if ok:
-            # 只有确实启动成功，才把域名写进信任白名单并落盘
-            with LOCK:
-                EXTRA_HOSTS.add(sv.lower())
-            save_settings()
-        toast_var.set(msg)
-        frp_status_refresh()
+            sv = frp_server.get().strip()
+            if not sv:
+                toast_var.set("请先填穿透服务器地址（如 frp.example.com）")
+                return
+            # 2026-10-09 修复：这里此前**不校验就写进信任域名白名单并落盘**（服务端那条路径有
+            # host_valid，GUI 这条漏了）—— 填错会永久留在 settings.json，重启后仍参与 Host 判断
+            if not host_valid(sv):
+                toast_var.set("服务器地址不合法（只允许字母、数字、点、横线）")
+                return
+            if not frp_installed():
+                toast_var.set("正在下载 frp 组件…")
+                root.update_idletasks()      # update() 会在按钮回调里重入事件循环
+                ok, msg = frp_download()
+                if not ok:
+                    toast_var.set(msg)
+                    return
+            try:
+                rp = int(frp_rport.get() or 18765)
+                pt = int(frp_port.get() or 7000)
+            except ValueError:
+                toast_var.set("端口必须是数字")
+                return
+            if not (1 <= rp <= 65535) or not (1 <= pt <= 65535):
+                toast_var.set("端口需在 1-65535 之间")
+                return
+            ok, msg = frp_start(sv, pt, frp_token.get().strip(), rp,
+                                user=frp_user.get().strip(),
+                                proxy_name=frp_pname.get().strip())
+            if ok:
+                # 只有确实启动成功，才把域名写进信任白名单并落盘
+                with LOCK:
+                    EXTRA_HOSTS.add(sv.lower())
+                save_settings()
+            toast_var.set(msg)
+        finally:
+            _frp_busy(None)
 
     def gui_frp_stop(e=None):
-        ok, msg = frp_stop()
-        toast_var.set(msg)
-        frp_status_refresh()
+        _frp_busy("stop")
+        root.update_idletasks()
+        try:
+            ok, msg = frp_stop()
+            toast_var.set(msg)
+        finally:
+            _frp_busy(None)
 
     frp_sbtn = tk.Canvas(frp_cv, width=118, height=32, bg=CARD, highlightthickness=0)
     frp_cv.create_window(24, 436, window=frp_sbtn, anchor="nw")
-    round_rect(frp_sbtn, 2, 2, 116, 30, r=15, fill="#2a7a4a")
-    frp_sbtn.create_text(59, 16, text="▶ 启动穿透", font=(FONT, 10, "bold"), fill="#fff")
+    round_rect(frp_sbtn, 2, 2, 116, 30, r=15, fill="#2a7a4a", tags=("pulse_s",))
+    frp_stxt = frp_sbtn.create_text(44, 16, text="▶ 启动穿透", font=(FONT, 10, "bold"), fill="#fff")
     frp_sbtn.bind("<Button-1>", gui_frp_start)
     frp_tbtn = tk.Canvas(frp_cv, width=100, height=32, bg=CARD, highlightthickness=0)
     frp_cv.create_window(154, 436, window=frp_tbtn, anchor="nw")
-    round_rect(frp_tbtn, 2, 2, 98, 30, r=15, fill="#8a2a3a")
-    frp_tbtn.create_text(50, 16, text="⏹ 停止", font=(FONT, 10, "bold"), fill="#fff")
+    round_rect(frp_tbtn, 2, 2, 98, 30, r=15, fill="#8a2a3a", tags=("pulse_t",))
+    frp_ttxt = frp_tbtn.create_text(34, 16, text="⏹ 停止", font=(FONT, 10, "bold"), fill="#fff")
     frp_tbtn.bind("<Button-1>", gui_frp_stop)
     frp_cv.create_text(268, 452, text="首次启动会自动下载 frpc.exe（约 14 MB）", font=(FONT, 8),
                        fill=DIM, anchor="w")
+
+    # ===== 穿透按钮动态动画（2026-12-19 新增）=====
+    # 启动/停止耗时操作期间：按钮文字切换 + 右侧旋转加载圈 + 描边呼吸脉冲，
+    # 右上角穿透状态文字同步做呼吸闪烁。操作结束（成功/失败）后全部恢复。
+    _frp_busy_state = [None]      # None / "start" / "stop"，None = 无操作进行中
+    _spin_base = [0]              # 旋转圈基准角度（全局，两按钮共用同一基准）
+    _spin_cv = {}                 # pulse_tag -> canvas（供停止动画清理）
+    _spin_job = {}                # "spin_xxx" -> after id
+    _pulse_job = {}               # pulse_tag -> after id
+    _status_pulse = [0]           # 状态文字闪烁计数
+    _status_job = [None]          # 状态文字动画 after id
+
+    def _spin_anim(cv, tag, cx, cy, r=5.5, color="#bfe9ff", speed=28):
+        """旋转加载圈：12 段圆弧，每帧整体转一格（经典 spinner）。"""
+        cv.delete(tag)
+        n, step = 12, 30
+        for i in range(n):
+            a0 = (_spin_base[0] + i * step) % 360
+            a1 = a0 + step * 0.75          # 每段留 25% 间隙，形成旋转感
+            cv.create_arc(cx - r, cy - r, cx + r, cy + r, start=a0, extent=a1 - a0,
+                          style="arc", width=2.5, outline=color, tags=(tag,))
+        _spin_base[0] = (_spin_base[0] + step) % 360
+        _spin_job[tag] = root.after(speed, _spin_anim, cv, tag, cx, cy, r, color, speed)
+
+    def _spin_off(tag):
+        jid = _spin_job.pop(tag, None)
+        if jid:
+            root.after_cancel(jid)
+        cv = _spin_cv.pop(tag, None)
+        if cv is not None:
+            cv.delete(tag)
+
+    def _pulse_anim(cv, tag, wid):
+        """描边呼吸：width 在 0/2 之间交替（按钮外圈脉冲）。"""
+        cv.itemconfig(tag, outline="#7fd6ff", width=wid)
+        _pulse_job[tag] = root.after(240, _pulse_anim, cv, tag, 2 if wid == 0 else 0)
+
+    def _pulse_off(tag):
+        jid = _pulse_job.pop(tag, None)
+        if jid:
+            root.after_cancel(jid)
+        cv = _spin_cv.get(tag)
+        if cv is not None:
+            cv.itemconfig(tag, outline="", width=0)
+
+    def _btn_on(btn, txt_id, cx, cy, pulse_tag, label, fill):
+        """按钮进入处理态：文字切换、底色、旋转圈 + 描边脉冲。"""
+        btn.itemconfig(txt_id, text=label)
+        btn.itemconfig(pulse_tag, fill=fill)
+        _spin_cv[pulse_tag] = btn
+        _spin_anim(btn, "spin_" + pulse_tag, cx, cy)
+        _pulse_anim(btn, pulse_tag, 2)
+
+    def _btn_off(btn, txt_id, pulse_tag, label, fill):
+        """按钮恢复常态：文字、底色复原，停止动画。"""
+        btn.itemconfig(txt_id, text=label)
+        btn.itemconfig(pulse_tag, fill=fill)
+        _spin_off("spin_" + pulse_tag)
+        _pulse_off(pulse_tag)
+
+    def _frp_status_anim():
+        s = _frp_busy_state[0]
+        if not s:
+            _status_job[0] = None
+            return
+        on = _status_pulse[0] % 2 == 0
+        frp_cv.itemconfig(frp_state_txt, text=("⏳ 穿透启动中…" if s == "start" else "⏹ 穿透停止中…"),
+                          fill=("#ffd93d" if on else "#8a6a20"))
+        _status_pulse[0] += 1
+        _status_job[0] = root.after(430, _frp_status_anim)
+
+    def _frp_busy(state):
+        """统一设置穿透处理态：操作期间开启动画，结束后恢复并刷新真实状态。"""
+        _frp_busy_state[0] = state
+        if state is None:
+            if _status_job[0]:
+                root.after_cancel(_status_job[0])
+                _status_job[0] = None
+            _btn_off(frp_sbtn, frp_stxt, "pulse_s", "▶ 启动穿透", "#2a7a4a")
+            _btn_off(frp_tbtn, frp_ttxt, "pulse_t", "⏹ 停止", "#8a2a3a")
+            frp_status_refresh()
+        elif state == "start":
+            _status_pulse[0] = 0
+            _status_job[0] = root.after(150, _frp_status_anim)
+            _btn_on(frp_sbtn, frp_stxt, 92, 15, "pulse_s", "⏳ 启动中…", "#3a6a4a")
+        else:
+            _status_pulse[0] = 0
+            _status_job[0] = root.after(150, _frp_status_anim)
+            _btn_on(frp_tbtn, frp_ttxt, 74, 15, "pulse_t", "⏹ 停止中…", "#6a2a3a")
 
     # ---------- ④ 动态标签页 ----------
     log_cv = make_card(430, pady=(10, 0), parent=pages["log"])
